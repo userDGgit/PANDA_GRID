@@ -22,6 +22,19 @@ OUTAGE = "#F887A8"
 UNSUPPLIED = "#C2B2D6"
 SOLAR = "#FBDC76"
 BAR_HALF = 0.42
+ENGLISH_LABELS = {
+    "Linha": "Line", "Transformador": "Transformer", "Barramento": "Bus",
+    "Fora de serviço na contingência": "Open in this contingency",
+    "Sem alimentação": "Without a reference",
+    "P nos terminais": "Terminal active power", "I máxima": "Peak current",
+    "Sobrecarga": "Overload", "Referência": "Reference", "Gerador PV": "PV generator",
+    "Ajuste de tensão": "Voltage setpoint", "Geração fixa (PQ)": "Fixed PQ generation",
+    "programados": "scheduled", "Carga": "Load", "Condensador shunt": "Shunt capacitor",
+    "Reator shunt": "Shunt reactor", "Impedância shunt": "Shunt impedance",
+    "Potência reativa nominal": "Rated reactive power", "nominais": "nominal",
+    "Tensão": "Voltage", "Carga programada": "Scheduled load",
+    "Sobretensão": "Overvoltage", "Subtensão": "Undervoltage",
+}
 
 # Visual positions keyed by IEEE bus number. The electrical connections come from net.
 BUS_POSITIONS = {
@@ -240,8 +253,13 @@ def _draw_device(figure, start, end, key, label, symbol, color, hover):
 
 def network_diagram(
     net: pandapowerNet, result: PowerFlowResult | None, show_flow: bool = True, outage: Branch | None = None,
-    *, show_voltage: bool = False,
+    *, show_voltage: bool = False, english: bool = False,
 ) -> go.Figure:
+    labels = ENGLISH_LABELS if english else {}
+
+    def text(label):
+        return labels.get(label, label)
+
     figure = go.Figure()
     tables = result.tables if result and result.summary is not None else {}
     names = net.bus.name.astype(int)
@@ -287,19 +305,20 @@ def network_diagram(
             x0, y0 = positions[a]
             x1, y1 = positions[b]
             ports = (PORTS[(a, b)] if (a, b) in PORTS else PORTS[(b, a)][::-1]) if ieee else (0, 0)
-            hover = f"<b>{label} {branch_connection(net, key)}</b>"
+            hover = f"<b>{text(label)} {branch_connection(net, key)}</b>"
             powers = None
             if opened:
-                hover += "<br>Fora de serviço na contingência"
+                hover += f"<br>{text('Fora de serviço na contingência')}"
             elif isolated:
-                hover += "<br>Sem alimentação"
+                hover += f"<br>{text('Sem alimentação')}"
             elif kind in tables and index in tables[kind].index:
                 solved = tables[kind].loc[index]
                 powers = tuple(float(solved[column]) for column in p_columns)
                 current = max(solved[column] for column in i_columns)
-                hover += f"<br>P nos terminais: {powers[0]:z.4f} / {powers[1]:z.4f} MW<br>I máxima: {current:.4f} kA"
+                hover += (f"<br>{text('P nos terminais')}: {powers[0]:z.4f} / {powers[1]:z.4f} MW"
+                          f"<br>{text('I máxima')}: {current:.4f} kA")
                 if key in overloads:
-                    hover += f"<br>Sobrecarga: {solved.loading_percent:.1f}%"
+                    hover += f"<br>{text('Sobrecarga')}: {solved.loading_percent:.1f}%"
             offset = offsets[key] if a < b else -offsets[key]
             if transmission and a in PARALLEL_BUS_HALF and b in PARALLEL_BUS_HALF:
                 port = -offset if y1 > y0 else offset
@@ -333,10 +352,10 @@ def network_diagram(
                 generator_offset = 1.95 if number == 119 else -1.95
             end = (port, y + 0.82) if ieee else (x + generator_offset, y + 0.62)
             _draw_device(figure, (port, y), end, key, label, "circle", GENERATOR,
-                         f"{description} · B{number}<br>Ajuste de tensão: {setpoint:.3f} p.u.<extra></extra>")
+                         f"{text(description)} · B{number}<br>{text('Ajuste de tensão')}: {setpoint:.3f} p.u.<extra></extra>")
         elif index in fixed_mw:
             _draw_device(figure, (x - bar_half, y), (x - 0.92, y + 0.47), key, "G", "circle", GENERATOR,
-                         f"Geração fixa (PQ) · B{number}<br>{fixed_mw[index]:g} MW programados<extra></extra>")
+                         f"{text('Geração fixa (PQ)')} · B{number}<br>{fixed_mw[index]:g} MW {text('programados')}<extra></extra>")
         if index in demand:
             port = x - 0.29 if ieee and number == 3 else x + 0.23
             end = (port, y - 0.76) if ieee else (x + 0.90, y - 0.50)
@@ -345,7 +364,7 @@ def network_diagram(
                 port, end = x + side * BAR_HALF, (x + side * 0.97, y - 0.73)
             magnitude = f"{demand[index]:.2f} MW" if ieee or transmission else f"{1000 * demand[index]:.2f} kW"
             _draw_device(figure, (port, y), end, key, "", "triangle-down", LOAD,
-                         f"Carga · Barramento {number}<br>{magnitude} programados<extra></extra>")
+                         f"{text('Carga')} · {text('Barramento')} {number}<br>{magnitude} {text('programados')}<extra></extra>")
         if index in shunts:
             end = (x + 1.52, y - 0.71) if ieee else (x + 1.18, y - 0.68)
             if transmission and number == 89:
@@ -359,7 +378,7 @@ def network_diagram(
             else:
                 label, symbol, description = "Z", "impedance", "Impedância shunt"
             _draw_device(figure, (port, y), end, key, label, symbol, SHUNT,
-                         f"{description} · B{number}<br>Potência reativa nominal: {abs(q):g} MVAr<extra></extra>")
+                         f"{text(description)} · B{number}<br>{text('Potência reativa nominal')}: {abs(q):g} MVAr<extra></extra>")
         if index in injection:
             mw = injection[index]
             rise = 1.43 if number == 9 else 0.80 if y == 10 else 1.02
@@ -367,7 +386,7 @@ def network_diagram(
                 rise = 1.95
             end = (x + (1.68 if transmission else 1.30), y + rise)
             _draw_device(figure, (x + bar_half, y), end, key, "S", "inverter", SOLAR,
-                         f"Solar · B{number}<br>{mw:g} MW programados<extra></extra>")
+                         f"Solar · B{number}<br>{mw:g} MW {text('programados')}<extra></extra>")
             figure.add_annotation(x=end[0], y=end[1], yshift=15, text=f"{mw:g} MW", showarrow=False,
                                   font=dict(size=11, color=SOLAR), captureevents=False)
 
@@ -379,15 +398,15 @@ def network_diagram(
             color = label_color = VIOLATION
         if index in unsupplied:
             color = label_color = UNSUPPLIED
-        hover = f"<b>Barramento {number}</b><br>{nominal:g} kV nominais"
+        hover = f"<b>{text('Barramento')} {number}</b><br>{nominal:g} kV {text('nominais')}"
         if "bus" in tables:
-            hover += f"<br>Tensão: {tables['bus'].at[index, 'vm_pu']:.5f} p.u."
+            hover += f"<br>{text('Tensão')}: {tables['bus'].at[index, 'vm_pu']:.5f} p.u."
         if index in demand:
-            hover += f"<br>Carga programada: {demand[index]:.4f} MW"
+            hover += f"<br>{text('Carga programada')}: {demand[index]:.4f} MW"
         if condition:
-            hover += "<br>Sobretensão" if condition == "overvoltage" else "<br>Subtensão"
+            hover += f"<br>{text('Sobretensão' if condition == 'overvoltage' else 'Subtensão')}"
         if index in unsupplied:
-            hover += "<br>Sem alimentação"
+            hover += f"<br>{text('Sem alimentação')}"
 
         figure.add_scatter(
             x=[x - bar_half, x, x + bar_half], y=[y, y, y], mode="lines+markers", customdata=[key] * 3,

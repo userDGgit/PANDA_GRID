@@ -4,9 +4,15 @@ The dashboard studies a 15-bus meshed section of the Portuguese ATTEST transmiss
 
 ## Three-minute walkthrough
 
-1. Start in **Fluxo AC** at 100% load. The section serves 663.1 MW and the branches lose 1.71 MW with zero violations. Change the load and use **Tensões (p.u.)** to inspect the effect on the same single-line diagram.
-2. In **Contingências N‑1**, click **Comparar as 28 saídas**. Open **Linha 83–100 · #233** and follow the arrows through the alternate paths. The section stays connected and branch losses rise to 3.09 MW. Then open **Linha 100–240 · #283** and identify the isolated generator bus.
-3. In **Ligação solar**, click **Comparar 4 cenários**. Compare intact and contingency rows at 663.1 MW of demand. Click **Ver primeiro ponto crítico** on each row to see which transformer circuits exceed their ratings. B122 remains connected through the other two transformers during the outage of #538.
+1. Open **Solar connection case** and ask *“Can B122 host 600 MW of solar?”* At 663.1 MW of demand, the intact network passes the voltage and thermal checks. The initial diagram shows transformer #538 open. Its two parallel circuits reach 106.14% and 105.42% of their ratings.
+2. Select **600 MW solar · 60% demand** and **Intact network**. The binding equipment changes to line B100–B239 (#282). The model exports 491.5 MW across the line and its loading reaches 108.75%.
+3. Select **550 MW solar · 100% demand**. The 26 contingencies with an AC solution pass the checks. Two outages still create islands without a reference, just as at 0 MW of solar. Open #282 to show how the sole reference at B239 affects the result.
+
+The register records the 28 branch outages for the selected operating point. Download the CSV to see the limit coverage, violations, buses without a reference and study assumptions. Before recommending a connection, compare the B239 boundary with the full ATTEST model and verify generator P/Q capability. [Engineering methodology](ENGINEERING_METHODOLOGY.md)
+
+## Solar injection sweep
+
+Under **Ligação solar**, **Comparar 4 cenários** sweeps the solar injection at two demand levels with the network intact and with transformer #538 open. The highest passing sample and first critical sample bound each result.
 
 | Demand (MW) | Network | Last passing sample | First critical sample |
 | --- | --- | --- | --- |

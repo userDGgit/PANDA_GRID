@@ -22,7 +22,9 @@ python3 -m venv .venv
 .venv/bin/python -m streamlit run app.py
 ```
 
-Open `http://127.0.0.1:8501`. The dashboard starts with the Portuguese section at 100% of its retained demand. Under **Fluxo AC**, change the load to update the single-line diagram. In **Contingências N‑1**, use **Comparar as 28 saídas** and select a row, or select an outage directly. Open line 83–100 (#233) to see flow reroute through the mesh. Open line 100–240 (#283) to see B240 lose its reference connection.
+Open `http://127.0.0.1:8501`. **Solar connection case** opens with a 600 MW request at B122, base demand and transformer #538 open in the diagram. The case runs the intact network and all 28 single outages locally. Change the operating point or network state to inspect the result, then download the corresponding contingency register. [Three-minute walkthrough](docs/DEMO_BRIEF.md#three-minute-walkthrough)
+
+Under **Fluxo AC**, change the load to update the single-line diagram. In **Contingências N‑1**, use **Comparar as 28 saídas** and select a row, or select an outage directly. Open line 83–100 (#233) to see flow reroute through the mesh. Open line 100–240 (#283) to see B240 lose its reference connection.
 
 Under **Ligação solar**, enter the desired consumption directly in **Carga da rede (MW)**. The diagram updates with the selected connection bus, injection and topology. Set the two separate comparison loads in **Opções solares**. **Comparar 4 cenários** runs the solar sweep. Select a table row to load its consumption and topology, then use the buttons to show the last passing or first critical sample. Click a bus, branch or device to inspect it. The diagram offers flow arrows and optional bus voltage values.
 

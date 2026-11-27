@@ -91,6 +91,26 @@ def test_transmission_parallel_transformers_can_open_individually():
     assert shunts == {("bus", 50): "capacitor", ("bus", 85): "reactor", ("bus", 89): "reactor"}
 
 
+def test_transmission_solar_request_screens_all_outages_and_exposes_low_demand_limit():
+    net = load_portugal_transmission()
+    solar = (122, 600)
+    study = run_n_minus_one(operating_case(net, solar=solar))
+    assert assess_n1_point(study.base) is N1Status.PASSED
+    assert len(study.outages) == 28
+    assert {branch for branch, result in study.outages.items() if assess_n1_point(result) is N1Status.VIOLATION} == {
+        ("trafo", 538), ("trafo", 539), ("trafo", 540),
+    }
+    assert {branch for branch, result in study.outages.items() if assess_n1_point(result) is N1Status.ISLANDED} == {
+        ("line", 282), ("line", 283),
+    }
+
+    low_demand = run_power_flow(operating_case(net, demand_scale=0.6, solar=solar))
+    assert assess_n1_point(low_demand) is N1Status.VIOLATION
+    (issue,) = low_demand.violations
+    assert (issue.element, issue.index, issue.constraint) == ("line", 282, "overload")
+    assert issue.value == pytest.approx(108.7474, abs=0.001)
+
+
 def test_transmission_solar_default_screen_finds_both_thermal_thresholds():
     net = load_portugal_transmission()
     screens = run_solar_screen(net, 122, (0.6, 1.0), TRANSMISSION_SOLAR_OUTAGE, 800, samples=17)

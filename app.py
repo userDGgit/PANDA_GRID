@@ -16,8 +16,8 @@ from gridscope.network import load_portugal_transmission
 from gridscope.power_flow import FlowStatus, run_power_flow
 from gridscope.studies import (
     BRANCH_TERMINALS, SOLAR_GENERATOR_TYPE, SOLAR_VOLTAGE_CAP_PU, TRANSMISSION_SOLAR_MAX_MW, TRANSMISSION_SOLAR_OUTAGE,
-    N1Status, assess_n1_point, branch_connection, branch_outages, contingency_table, limit_coverage, operating_case,
-    run_n_minus_one, run_solar_screen, solar_summary, unsupplied_buses,
+    N1Status, assess_n1_point, branch_connection, branch_label, branch_outages, contingency_table, limit_coverage,
+    operating_case, run_n_minus_one, run_solar_screen, solar_summary, unsupplied_buses, violation_text,
 )
 
 STATUS_LABELS = {
@@ -30,6 +30,8 @@ STATUS_LABELS = {
 }
 EQUIPMENT = {"bus": "Barramento", "line": "Linha", "trafo": "Transformador"}
 MODES = ("Fluxo AC", "Contingências N‑1", "Ligação solar")
+CONNECTION_MODE = "Solar connection case"
+CONNECTION_POINTS = ((1.0, 600), (0.6, 600), (1.0, 550), (1.0, 0))
 DEFAULT_SOLAR_BUS = 122
 REFERENCE_BUS = ("bus", 239)
 ENV_PATH = Path(__file__).with_name(".env")
@@ -293,8 +295,8 @@ def dashboard_point(scale, outage=None, solar=None):
 
 
 @st.cache_data(show_spinner=False, max_entries=4)
-def dashboard_contingencies(scale):
-    return run_n_minus_one(operating_case(load_dashboard_case(), scale))
+def dashboard_contingencies(scale, solar=None):
+    return run_n_minus_one(operating_case(load_dashboard_case(), scale, solar=solar))
 
 
 @st.cache_data(show_spinner=False, max_entries=4)
@@ -495,6 +497,86 @@ def show_solar_comparison(net, config, outage):
     return table
 
 
+def show_connection_case(net):
+    st.header("Can B122 host 600 MW of solar?", anchor=False)
+    point_control, state_control = st.columns(2, gap="small")
+    scale, mw = point_control.selectbox(
+        "Operating point", CONNECTION_POINTS,
+        format_func=lambda point: f"{point[1]} MW solar · {point[0]:.0%} demand",
+    )
+    branches = branch_outages(net)
+    states = [None, TRANSMISSION_SOLAR_OUTAGE, *(branch for branch in branches if branch != TRANSMISSION_SOLAR_OUTAGE)]
+    outage = state_control.selectbox(
+        "Network state", states, index=1,
+        format_func=lambda branch: f"{branch_label(net, branch)} open" if branch else "Intact network",
+    )
+    solar = (DEFAULT_SOLAR_BUS, mw)
+    with st.spinner("Checking the intact network and all single outages…"):
+        study = dashboard_contingencies(scale, solar)
+    scenario = operating_case(net, scale, outage, solar)
+    result = study.base if outage is None else study.outages[outage]
+    table = contingency_table(net, study)
+    counts = table["assessment"].value_counts()
+    passed = counts.get(N1Status.PASSED, 0)
+    violations = counts.get(N1Status.VIOLATION, 0)
+    islands = counts.get(N1Status.ISLANDED, 0)
+    intact = assess_n1_point(study.base)
+
+    cards = st.columns(4, gap="small")
+    cards[0].metric("Intact network", intact.value.capitalize(), border=True)
+    cards[1].metric("Outages within limits", f"{passed} / {len(table)}", border=True)
+    cards[2].metric("Outages with violations", int(violations), border=True)
+    cards[3].metric("Outages with islands", int(islands), border=True)
+    if intact in (N1Status.VIOLATION, N1Status.ISLANDED) or violations or islands:
+        st.error("This operating point fails the modelled N‑1 screen.")
+    elif intact is N1Status.PASSED and passed == len(table):
+        st.success("This operating point passes the modelled N‑1 screen.")
+    else:
+        st.warning("The modelled N‑1 screen is incomplete.")
+
+    diagram, evidence = st.columns([2.5, 1], gap="small")
+    with diagram, st.container(border=True):
+        st.subheader("Single-line diagram", anchor=False)
+        figure = network_diagram(scenario, result, outage=outage, english=True)
+        st.plotly_chart(figure, key="connection_topology", width="stretch", height=420, theme=None,
+                        config={"displaylogo": False, "scrollZoom": False})
+        st.caption("Arrows show active power. Dashed branches are open. Coral marks a limit violation "
+                   "and violet marks a section without a reference.")
+    with evidence, st.container(border=True):
+        st.subheader("Selected state", anchor=False)
+        st.write(f"**{branch_label(net, outage)} open**" if outage else "**Intact network**")
+        st.caption(f"{scheduled_demand_mw(scenario):.1f} MW demand · {mw} MW solar at B122")
+        for issue in result.violations:
+            st.write(violation_text(net, issue))
+        if result.topology.unsupplied_buses:
+            st.write(f"Buses without a reference · {unsupplied_buses(net, result)}")
+        elif result.summary is None:
+            st.write(result.message)
+        elif assess_n1_point(result) is N1Status.PASSED:
+            st.write("Voltage and thermal limits checked. No violations detected.")
+        elif not result.violations:
+            st.write("Some voltage or thermal limits are unavailable.")
+        st.markdown("**Before recommending a connection**")
+        st.write("Compare the B239 boundary with the full ATTEST model and verify generator P/Q capability.")
+
+    st.subheader("Contingency register", anchor=False)
+    order = [N1Status.VIOLATION, N1Status.ISLANDED, N1Status.UNVERIFIED, N1Status.PASSED]
+    table = table.sort_values("assessment", key=lambda column: column.map(order.index), kind="stable")
+    columns = {
+        "outage": "Opened branch", "assessment": "Assessment", "new_violations": "New violations",
+        "existing_violations": "Violations also present in intact network",
+        "unsupplied_buses": "Buses without a reference",
+    }
+    st.dataframe(table[list(columns)], column_config=columns, hide_index=True)
+    register = table.assign(case=net.name, load_scale=scale, demand_mw=scheduled_demand_mw(scenario),
+                            solar_bus=DEFAULT_SOLAR_BUS, solar_mw=mw, solar_q_mvar=0.0,
+                            voltage_setpoint_cap_pu=SOLAR_VOLTAGE_CAP_PU, intact_assessment=intact.value)
+    st.download_button("Download register (CSV)", register.to_csv(index=False), mime="text/csv",
+                       file_name=f"gridscope-b122-{mw}mw-demand-{scale * 100:g}pct.csv", on_click="ignore")
+    st.caption("ATTEST PT_Tx_2020 transmission section · published summer thermal ratings · unity power factor · "
+               f"solar study voltage setpoints capped at {SOLAR_VOLTAGE_CAP_PU:g} p.u. · B239 is the sole reference")
+
+
 def show_explanation(net, result, base, scenario_key, context, demand_mw, comparison, executed):
     mode, _, outage, solar, _ = scenario_key
     with st.container(key="scenario_interpretation", border=True):
@@ -552,11 +634,11 @@ def main():
         /* The selector updates before the server replaces the controls. */
         .st-key-dashboard_controls > [data-testid="stLayoutWrapper"] { display: none; }
         :is(
-            .block-container:has(.st-key-study_mode [role="radio"]:nth-child(1)[aria-checked="true"])
-                .st-key-dashboard_controls > :has(> .st-key-mode_controls_0),
             .block-container:has(.st-key-study_mode [role="radio"]:nth-child(2)[aria-checked="true"])
-                .st-key-dashboard_controls > :has(> .st-key-mode_controls_1),
+                .st-key-dashboard_controls > :has(> .st-key-mode_controls_0),
             .block-container:has(.st-key-study_mode [role="radio"]:nth-child(3)[aria-checked="true"])
+                .st-key-dashboard_controls > :has(> .st-key-mode_controls_1),
+            .block-container:has(.st-key-study_mode [role="radio"]:nth-child(4)[aria-checked="true"])
                 .st-key-dashboard_controls > :has(> .st-key-mode_controls_2)
         ):has([data-testid="stButton"]) {
             display: flex;
@@ -607,7 +689,7 @@ def main():
                 border-width: 0 0 0 1px; border-radius: 0;
                 overflow: auto; overscroll-behavior: contain;
             }
-            [data-testid="stMain"] { padding-right: 380px; }
+            [data-testid="stMain"]:has(.st-key-scenario_interpretation) { padding-right: 380px; }
             .block-container { padding-inline: 1.35rem; }
             .dashboard-brand p { font-size: .75rem; }
             .st-key-dashboard_controls { min-height: 6.75rem; justify-content: center; }
@@ -649,12 +731,20 @@ def main():
     reference_demand_mw = scheduled_demand_mw(net)
     with st.container(key="dashboard_header"):
         brand, navigation, actions = st.columns([1.8, 1, 0.31], gap="small", vertical_alignment="center")
-        brand.html(f'<header class="dashboard-brand"><h1>GridScope</h1><p>Recorte da rede portuguesa de transporte · ATTEST 2020 · '
-                   f'{len(net.bus)} barramentos · {len(net.line)} linhas · {len(net.trafo)} transformadores</p></header>')
-        mode = navigation.segmented_control("Estudo", MODES, default=MODES[0], required=True, key="study_mode",
-                                            on_change=focus_mode, label_visibility="collapsed")
-        run_scenario = actions.button("Executar cenário", type="primary", icon=":material/play_arrow:",
-                                      key="run_scenario", width="stretch")
+        mode = navigation.segmented_control(
+            "Study", (CONNECTION_MODE, *MODES), default=CONNECTION_MODE, required=True, key="study_mode",
+            on_change=focus_mode, label_visibility="collapsed",
+        )
+        subtitle = ("Portuguese transmission network · ATTEST 2020" if mode == CONNECTION_MODE else
+                    f"Recorte da rede portuguesa de transporte · ATTEST 2020 · {len(net.bus)} barramentos · "
+                    f"{len(net.line)} linhas · {len(net.trafo)} transformadores")
+        brand.html(f'<header class="dashboard-brand"><h1>GridScope</h1><p>{subtitle}</p></header>')
+        if mode != CONNECTION_MODE:
+            run_scenario = actions.button("Executar cenário", type="primary", icon=":material/play_arrow:",
+                                          key="run_scenario", width="stretch")
+    if mode == CONNECTION_MODE:
+        show_connection_case(net)
+        return
     if "equipment" not in st.session_state:
         st.session_state["equipment"] = REFERENCE_BUS
     with st.container(key="dashboard_controls", border=True):
