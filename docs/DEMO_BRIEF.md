@@ -4,15 +4,15 @@ The dashboard studies a 15-bus meshed section of the Portuguese ATTEST transmiss
 
 ## Three-minute walkthrough
 
-1. Open **Solar connection case** and ask *“Can B122 host 600 MW of solar?”* At 663.1 MW of demand, the intact network passes the voltage and thermal checks. The initial diagram shows transformer #538 open. Its two parallel circuits reach 106.14% and 105.42% of their ratings.
-2. Select **600 MW solar · 60% demand** and **Intact network**. The binding equipment changes to line B100–B239 (#282). The model exports 491.5 MW across the line and its loading reaches 108.75%.
-3. Select **550 MW solar · 100% demand**. The 26 contingencies with an AC solution pass the checks. Two outages still create islands without a reference, just as at 0 MW of solar. Open #282 to show how the sole reference at B239 affects the result.
+1. Open the dashboard and ask *“Can B122 host 600 MW of solar?”* At 663.1 MW of demand, the intact network passes the voltage and thermal checks. The initial diagram shows transformer #538 open. Its two parallel circuits reach 106.14% and 105.42% of their ratings.
+2. Set **Carga da rede (MW)** to 397.8 and **Rede no unifilar** to **Rede intacta**. The binding equipment changes to line B100–B239 (#282). The model exports about 491.5 MW across the line and its loading reaches about 108.75%.
+3. Return to base demand, set **Potência solar (MW)** to 550 and click **Avaliar N‑1**. The 26 contingencies with an AC solution pass the checks. Two outages still create islands without a reference, just as at 0 MW of solar. Select #282 in the register to show how the sole reference at B239 affects the result.
 
-The register records the 28 branch outages for the selected operating point. Download the CSV to see the limit coverage, violations, buses without a reference and study assumptions. Before recommending a connection, compare the B239 boundary with the full ATTEST model and verify generator P/Q capability. [Engineering methodology](ENGINEERING_METHODOLOGY.md)
+**Avaliar N‑1** runs all 28 branch outages, one at a time, at the selected solar connection and demand. Download the CSV to see the limit coverage, violations, buses without a reference and study assumptions. Before recommending a connection, compare the B239 boundary with the full ATTEST model and verify generator P/Q capability. [Engineering methodology](ENGINEERING_METHODOLOGY.md)
 
 ## Solar injection sweep
 
-Under **Ligação solar**, **Comparar 4 cenários** sweeps the solar injection at two demand levels with the network intact and with transformer #538 open. The highest passing sample and first critical sample bound each result.
+Under **Varredura solar**, **Comparar 4 cenários** sweeps the solar injection at two demand levels with the network intact and with transformer #538 open. The **Solar** tab in the **Análise** panel shows the highest passing sample and first critical sample for each scenario. Choose a scenario and select any tested point on the timeline above the diagram legend.
 
 | Demand (MW) | Network | Last passing sample | First critical sample |
 | --- | --- | --- | --- |

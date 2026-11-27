@@ -1,0 +1,3 @@
+[mcp_servers.better-design]
+url = "https://better-design.com/api/mcp"
+bearer_token_env_var = "BETTER_DESIGN_API_KEY"

@@ -74,7 +74,7 @@ def test_transmission_section_keeps_published_admittances_and_distinct_n1_outcom
 
 def test_transmission_parallel_transformers_can_open_individually():
     pytest.importorskip("plotly")
-    from gridscope.diagram import network_diagram
+    from gridscope.diagram import OUTAGE, VIOLATION, network_diagram
 
     scenario = operating_case(load_portugal_transmission(), outage=TRANSMISSION_SOLAR_OUTAGE, solar=(122, 600))
     result = run_power_flow(scenario)
@@ -83,12 +83,59 @@ def test_transmission_parallel_transformers_can_open_individually():
              if trace.mode == "lines+markers" and trace.name != "transformer"}
     paths = [wires["trafo", index] for index in (538, 539, 540)]
     assert [path.line.dash for path in paths] == ["dash", "solid", "solid"]
-    assert len({(tuple(path.x), tuple(path.y)) for path in paths}) == 3
+    assert [path.line.color for path in paths] == [OUTAGE, VIOLATION, VIOLATION]
     assert all(len({x for x in path.x if x is not None}) == 1 for path in paths)
+    badges = {annotation.x: annotation for annotation in figure.layout.annotations if annotation.name == "limit-violation"}
+    assert badges.keys() == {path.x[0] for path in paths[1:]}
+    assert badges[paths[1].x[0]].y != badges[paths[2].x[0]].y
+    for issue in result.violations:
+        path = wires[issue.element, issue.index]
+        assert badges[path.x[0]].text == f"{issue.value:.1f}%"
+        assert f"Limite: {issue.limit:g}%" in path.hovertemplate
+    for indexes in ((447, 448), (472, 473, 474), (535, 536, 537), (538, 539, 540), (543, 544, 545)):
+        for terminal, endpoint in (("hv_bus", 0), ("lv_bus", -1)):
+            bus = wires["bus", scenario.trafo.at[indexes[0], terminal]]
+            ports = [wires["trafo", index].x[endpoint] for index in indexes]
+            assert len(set(ports)) == len(indexes)
+            assert all(bus.x[0] <= port <= bus.x[-1] for port in ports)
     assert {"B122", "G", "S", "C", "L", "600 MW"} <= {annotation.text for annotation in figure.layout.annotations}
     shunts = {tuple(trace.customdata[0]): trace.name for trace in figure.data
               if trace.name in ("capacitor", "reactor") and trace.mode == "markers"}
     assert shunts == {("bus", 50): "capacitor", ("bus", 85): "reactor", ("bus", 89): "reactor"}
+
+
+def test_dashboard_phasors_explain_terminal_power_after_a_branch_opens():
+    outage = ("line", 233)
+    net = operating_case(load_portugal_transmission(), 5, outage)
+    result = run_power_flow(net, capture_phasors=True)
+
+    assert outage not in result.branch_phasors
+    for kind, index, ends in (("line", 282, ("from", "to")), ("trafo", 539, ("hv", "lv"))):
+        solved = result.tables[kind].loc[index]
+        for side, terminal in zip(ends, result.branch_phasors[kind, index], strict=True):
+            assert terminal.current == pytest.approx(sum(y * v for y, v in terminal.terms))
+            power = net.sn_mva * terminal.voltage * terminal.current.conjugate()
+            assert power.real == pytest.approx(solved[f"p_{side}_mw"])
+            assert power.imag == pytest.approx(solved[f"q_{side}_mvar"])
+
+
+@pytest.mark.parametrize("viewport", [(895, 360), (330, 300)])
+def test_transmission_diagram_uses_the_viewport_aspect_ratio(viewport):
+    pytest.importorskip("plotly")
+    from gridscope.diagram import network_diagram
+
+    figure = network_diagram(load_portugal_transmission(), result=None, viewport=viewport)
+    layout = figure.layout
+    x_min, x_max = layout.xaxis.range
+    y_min, y_max = layout.yaxis.range
+    width = viewport[0] - layout.margin.l - layout.margin.r
+    height = viewport[1] - layout.margin.t - layout.margin.b
+    assert (x_max - x_min) / (y_max - y_min) == pytest.approx(width / height)
+    assert layout.yaxis.scaleanchor == "x"
+
+    transformer = next(trace for trace in figure.data if trace.name == "transformer")
+    ring_x, ring_y = transformer.x[:33], transformer.y[:33]
+    assert max(ring_x) - min(ring_x) == pytest.approx(max(ring_y) - min(ring_y))
 
 
 def test_transmission_solar_request_screens_all_outages_and_exposes_low_demand_limit():

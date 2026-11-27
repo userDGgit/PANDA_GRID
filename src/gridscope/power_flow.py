@@ -8,6 +8,7 @@ import numpy as np
 import pandapower as pp
 import pandas as pd
 from pandapower.auxiliary import pandapowerNet
+from pandapower.pypower.idx_brch import F_BUS, T_BUS
 
 from .constraints import IllustrativeLimits, Violation, assess_limits, resolve_limits
 from .network import NetworkTopology, check_topology
@@ -48,6 +49,13 @@ class SystemSummary:
 
 
 @dataclass(frozen=True)
+class TerminalPhasors:
+    voltage: complex
+    current: complex
+    terms: tuple[tuple[complex, complex], ...]
+
+
+@dataclass(frozen=True)
 class PowerFlowResult:
     status: FlowStatus
     message: str
@@ -56,6 +64,7 @@ class PowerFlowResult:
     summary: SystemSummary | None = None
     tables: dict[str, pd.DataFrame] = field(default_factory=dict)
     violations: tuple[Violation, ...] = ()
+    branch_phasors: dict[tuple[str, int], tuple[TerminalPhasors, TerminalPhasors]] = field(default_factory=dict)
 
 
 def _result_tables(net: pandapowerNet, limits: dict[str, pd.DataFrame]) -> dict[str, pd.DataFrame]:
@@ -84,7 +93,35 @@ def _summarize(tables: dict[str, pd.DataFrame]) -> SystemSummary:
     )
 
 
-def run_power_flow(net: pandapowerNet, assumptions: IllustrativeLimits | None = None) -> PowerFlowResult:
+def _branch_phasors(net):
+    # Map the original branch rows to the solver rows, which omit open branches.
+    internal = net._ppc["internal"]
+    active = internal["branch_is"]
+    if not active.any():
+        return {}
+    solver_rows = active.cumsum() - 1
+    voltage = internal["V"]
+    matrices = (internal["Yf"], internal["Yt"])
+    currents = tuple(matrix @ voltage for matrix in matrices)
+    endpoints = internal["branch"][:, [F_BUS, T_BUS]].real.astype(int)
+    phasors = {}
+    for kind in ("line", "trafo"):
+        if kind not in net._pd2ppc_lookups["branch"]:
+            continue
+        first, last = net._pd2ppc_lookups["branch"][kind]
+        mask = active[first:last]
+        for index, row in zip(net[kind].index[mask], solver_rows[first:last][mask], strict=True):
+            terminals = []
+            for terminal, (matrix, current) in enumerate(zip(matrices, currents, strict=True)):
+                admittance = matrix.getrow(row)
+                terms = tuple(zip(admittance.data, voltage[admittance.indices], strict=True))
+                terminals.append(TerminalPhasors(voltage[endpoints[row, terminal]], current[row], terms))
+            phasors[kind, index] = tuple(terminals)
+    return phasors
+
+
+def run_power_flow(net: pandapowerNet, assumptions: IllustrativeLimits | None = None, *,
+                   capture_phasors: bool = False) -> PowerFlowResult:
     """Solve the supported line and transformer network on a private copy."""
     topology = check_topology(net)
     limits = resolve_limits(net, assumptions)
@@ -120,4 +157,6 @@ def run_power_flow(net: pandapowerNet, assumptions: IllustrativeLimits | None = 
     for element, limit_table in limits.items():
         tables[element] = tables[element].join(limit_table)
     violations = assess_limits(working, tables)
-    return PowerFlowResult(FlowStatus.CONVERGED, "AC power flow converged.", topology, limits, summary, tables, violations)
+    phasors = _branch_phasors(working) if capture_phasors else {}
+    return PowerFlowResult(FlowStatus.CONVERGED, "AC power flow converged.", topology, limits, summary, tables,
+                           violations, phasors)

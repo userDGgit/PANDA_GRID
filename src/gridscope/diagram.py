@@ -10,14 +10,14 @@ from .network import PORTUGAL_DEMO_CASE, PORTUGAL_TRANSMISSION_CASE
 from .power_flow import PowerFlowResult
 from .studies import BRANCH_TERMINALS, SOLAR_GENERATOR_TYPE, Branch, branch_connection
 
-BACKGROUND = "#101C2D"
+BACKGROUND = "#0B1423"
 LINE = "#9FB8CB"
 TRANSFORMER = "#F1BB86"
 GENERATOR = "#8FDFC9"
 LOAD = "#CDDCEB"
 SHUNT = "#BEADF7"
 SELECTED = "#F2F7FF"
-VIOLATION = "#FF9D81"
+VIOLATION = "#FF7B72"
 OUTAGE = "#F887A8"
 UNSUPPLIED = "#C2B2D6"
 SOLAR = "#FBDC76"
@@ -33,7 +33,7 @@ ENGLISH_LABELS = {
     "Reator shunt": "Shunt reactor", "Impedância shunt": "Shunt impedance",
     "Potência reativa nominal": "Rated reactive power", "nominais": "nominal",
     "Tensão": "Voltage", "Carga programada": "Scheduled load",
-    "Sobretensão": "Overvoltage", "Subtensão": "Undervoltage",
+    "Sobretensão": "Overvoltage", "Subtensão": "Undervoltage", "Limite": "Limit",
 }
 
 # Visual positions keyed by IEEE bus number. The electrical connections come from net.
@@ -48,10 +48,11 @@ PORTUGAL_DEMO_POSITIONS = {
     68: (6, 2), 97: (10, 2), 44: (14, 2), 7: (18, 2),
 }
 TRANSMISSION_POSITIONS = {
-    239: (2, 8.2), 240: (2, 5.7), 100: (9.8, 7), 89: (9.8, 4.15),
-    83: (17.5, 9.1), 82: (17.5, 5.25), 95: (26.6, 9.1), 99: (21.7, 7.2),
-    85: (26.6, 5.25), 122: (17.5, 12.1), 43: (19.9, 2.2), 50: (11, 1),
-    204: (15, 1), 119: (28.2, 2.9), 131: (2.2, 1.8),
+    122: (16.5, 14),
+    239: (1.4, 10.2), 100: (8.2, 10.2), 83: (16.5, 10.2), 95: (24.5, 10.2),
+    99: (20.5, 7.75),
+    240: (1.4, 5.3), 89: (8.2, 5.3), 82: (16.5, 5.3), 85: (24.5, 5.3),
+    131: (2.4, 0.7), 50: (9.45, 0.7), 204: (12.8, 0.7), 43: (16, 0.7), 119: (22.2, 0.7),
 }
 PORTS = {
     (1, 2): (BAR_HALF, -BAR_HALF), (1, 5): (-0.16, -0.16),
@@ -68,7 +69,26 @@ HIGH_VOLTAGE = "#65E1C6"
 MEDIUM_VOLTAGE = "#A9B4FF"
 LOW_VOLTAGE = "#81B8FF"
 TRANSMISSION_VOLTAGE_COLORS = {400: HIGH_VOLTAGE, 220: MEDIUM_VOLTAGE, 63: LOW_VOLTAGE}
-PARALLEL_BUS_HALF = {83: 1.12, 122: 1.12}
+TRANSMISSION_BAR_HALF = {
+    43: 1.65, 50: 1.8, 82: 2.5, 83: 1.95, 85: 1.35, 89: 2.55, 95: 1.45, 99: 0.7,
+    100: 1.8, 119: 1.85, 122: 1.95, 131: 1.95, 204: BAR_HALF, 239: 1.5, 240: 1.5,
+}
+# Offsets from each bus center, in the order of the bus numbers in the key.
+TRANSMISSION_PORTS = {
+    (43, 82): (0, -1.5), (50, 89): (0, 1.25), (82, 100): (-1.10, 0.85),
+    (82, 119): (1.3, 0), (83, 99): (1.15, -0.55), (83, 122): (0, 0),
+    (85, 95): (-0.15, -0.15), (85, 99): (-0.9, 0.55), (89, 100): (0, 0),
+    (89, 131): (-1.35, 0.45), (100, 240): (-1.10, 1.05),
+}
+# Leave a free connection for the optional inverter at every bus.
+TRANSMISSION_SOLAR_PORTS = {
+    43: (-1.6, -1.3), 50: (1.7, -1.3), 82: (2.35, 1.35), 83: (-1.85, -1.35),
+    85: (-1.15, -1.3), 89: (2.45, 1.4), 95: (-1.35, 1.2), 99: (-0.65, -1.0),
+    100: (1.75, 1.2), 119: (-1.75, -1.3), 122: (1.85, 1.2), 131: (-1.85, -1.3),
+    204: (0, -1.3), 239: (0, -1.2), 240: (0, -1.2),
+}
+TRANSMISSION_LABEL_OFFSETS = {85: 1.1, 89: 0.85, 95: 0.45, 99: 0.35, 239: 0.25, 240: 0.25}
+TRANSMISSION_LABELS_BELOW = {43, 50, 83, 119, 131}
 
 SHUNT_TERMINAL = (
     ((0, 0.30), (0, 0.43)), ((-0.23, 0.43), (0.23, 0.43)),
@@ -150,8 +170,36 @@ def _radial_positions(net):
     return positions
 
 
-def _draw_branch(figure, first, second, key, hover, powers, show_flow, opened, state_color, flow_scale, arrow_size,
-                 offset=0):
+def _transmission_layout(viewport, margin):
+    xs, ys = zip(*TRANSMISSION_POSITIONS.values(), strict=True)
+    left, bottom = min(xs), min(ys)
+    width, height = max(xs) - left, max(ys) - bottom
+    x_padding, bottom_padding, top_padding = 2, 2.65, 2.3
+    spread_x = spread_y = 1
+    if viewport:
+        plot_width = viewport[0] - margin["l"] - margin["r"]
+        plot_height = viewport[1] - margin["t"] - margin["b"]
+        if plot_width > 0 and plot_height > 0:
+            ratio = plot_width / plot_height
+            spread_x = min(2.6, max(1, (ratio * (height + bottom_padding + top_padding) - 2 * x_padding) / width))
+            spread_y = min(1.8, max(1, ((width + 2 * x_padding) / ratio - bottom_padding - top_padding) / height))
+    # Spread the buses while keeping the local geometry of each symbol unchanged.
+    positions = {bus: (left + (x - left) * spread_x, bottom + (y - bottom) * spread_y)
+                 for bus, (x, y) in TRANSMISSION_POSITIONS.items()}
+    return (positions, [left - x_padding, left + width * spread_x + x_padding],
+            [bottom - bottom_padding, bottom + height * spread_y + top_padding])
+
+
+def _draw_violation_badge(annotations, x, y, label, *, yshift=0):
+    annotations.append(dict(
+        name="limit-violation", x=x, y=y, text=label, yshift=yshift, showarrow=False, captureevents=False,
+        bgcolor="#38232D", bordercolor=VIOLATION, borderwidth=1, borderpad=1,
+        font=dict(size=10, color=VIOLATION, weight=700),
+    ))
+
+
+def _draw_branch(traces, annotations, first, second, key, hover, powers, show_flow, opened, state_color, flow_scale, arrow_size,
+                 offset=0, *, overload=None, badge_position=0.5):
     kind, _ = key
     transformer = kind == "trafo"
     color = state_color or (TRANSFORMER if transformer else LINE)
@@ -171,6 +219,11 @@ def _draw_branch(figure, first, second, key, hover, powers, show_flow, opened, s
         separation = min(t / bend, 1, (1 - t) / bend)
         return x0 + dx * t + normal_x * separation, y0 + dy * t + normal_y * separation
 
+    if overload:
+        label = f"{overload.value:.1f}%" if round(overload.value, 1) > overload.limit else f"&gt;{overload.limit:g}%"
+        _draw_violation_badge(annotations, *point(badge_position), label,
+                              yshift=13 if abs(dx) > abs(dy) else 0)
+
     # Transparent hit targets along the wire make the full branch easy to select.
     samples = ceil(length / 0.22)
     fractions = sorted({step / samples for step in range(samples + 1)} | {bend, 1 - bend})
@@ -183,11 +236,11 @@ def _draw_branch(figure, first, second, key, hover, powers, show_flow, opened, s
         points += [point(left), (None, None), point(right)]
         points += [point(t) for t in fractions if t > right]
     xs, ys = zip(*points, strict=True)
-    figure.add_scatter(
+    traces.append(dict(
         x=xs, y=ys, mode="lines+markers", customdata=[key] * len(xs),
         line=dict(color=color, width=width, dash=dash),
         marker=dict(size=14, color="rgba(0,0,0,0)"), hovertemplate=hover, showlegend=False,
-    )
+    ))
     if transformer:
         radius = 0.61 * half_symbol
         separation = 0.39 * half_gap
@@ -198,87 +251,91 @@ def _draw_branch(figure, first, second, key, hover, powers, show_flow, opened, s
                          for step in range(33))
             rings.append((None, None))
         xs, ys = zip(*rings, strict=True)
-        figure.add_scatter(x=xs, y=ys, mode="lines+markers", name="transformer", customdata=[key] * len(xs),
+        traces.append(dict(x=xs, y=ys, mode="lines+markers", name="transformer", customdata=[key] * len(xs),
                            line=dict(color=color, width=1.65), marker=dict(size=9, color="rgba(0,0,0,0)"),
-                           hovertemplate=hover, showlegend=False)
+                           hovertemplate=hover, showlegend=False))
     minimum_flow = flow_scale / 7000
     if show_flow and powers and min(powers) < -minimum_flow and max(powers) > minimum_flow:
         forward = powers[0] > 0
         fraction = 0.81 if transformer else 0.70
         fraction = fraction if forward else 1 - fraction
+        if overload and abs(fraction - badge_position) < 0.15:
+            fraction = 1 - fraction
         x, y = point(fraction)
         before, after = point(fraction - 0.005), point(fraction + 0.005)
         angle = degrees(atan2(after[0] - before[0], after[1] - before[1])) + (0 if forward else 180)
-        figure.add_scatter(
+        traces.append(dict(
             x=[x], y=[y], mode="markers", customdata=[key],
             marker=dict(size=arrow_size, symbol="triangle-up", angle=angle, color=SELECTED),
             hovertemplate=hover, showlegend=False,
-        )
+        ))
 
 
-def _draw_device(figure, start, end, key, label, symbol, color, hover):
+def _draw_device(traces, annotations, start, end, key, label, symbol, color, hover, *, label_side=1):
     x, y = end
     paths = DEVICE_PATHS.get(symbol)
     lead = 0.38 if symbol == "inverter" else 0.30 if paths else 0
     direction = 1 if y > start[1] else -1
-    figure.add_scatter(
+    traces.append(dict(
         x=[start[0], x, x], y=[start[1], start[1], y - direction * lead], mode="lines",
         line=dict(color=color, width=1.5), hoverinfo="skip", showlegend=False,
-    )
+    ))
     if paths:
         xs, ys = [], []
         for path in paths:
             xs.extend([x + dx for dx, _ in path] + [None])
             ys.extend([y + direction * dy for _, dy in path] + [None])
-        figure.add_scatter(x=xs, y=ys, mode="lines", name=symbol, line=dict(color=color, width=1.6),
-                           hoverinfo="skip", showlegend=False)
+        traces.append(dict(x=xs, y=ys, mode="lines", name=symbol, line=dict(color=color, width=1.6),
+                           hoverinfo="skip", showlegend=False))
     marker = dict(size=19, color="rgba(0,0,0,0)")
     if symbol == "circle":
         marker = dict(size=18, symbol=symbol, color=BACKGROUND, line=dict(color=color, width=1.65))
     elif symbol == "triangle-down":
         marker = dict(size=12, symbol=symbol, color=color)
-    figure.add_scatter(
+    traces.append(dict(
         x=[x], y=[y], mode="markers", name=symbol, customdata=[key], marker=marker,
         selected=dict(marker=dict(size=marker["size"], opacity=1)), unselected=dict(marker=dict(opacity=1)),
         hovertemplate=hover, showlegend=False,
-    )
+    ))
     if label:
         # The symbol stays clickable while its letter is drawn on the annotation layer.
-        figure.add_annotation(
-            x=x + (0.62 if symbol == "inverter" else 0.33 if paths else 0), y=y,
-            xref="x", yref="y", text=label, xanchor="left" if paths else "center",
+        label_offset = 0.62 if symbol == "inverter" else 0.33 if paths else 0
+        annotations.append(dict(
+            x=x + label_side * label_offset, y=y, xref="x", yref="y", text=label,
+            xanchor=("left" if label_side > 0 else "right") if paths else "center",
             font=dict(size=10, color=color, weight=600), showarrow=False, captureevents=False,
-        )
+        ))
 
 
 def network_diagram(
     net: pandapowerNet, result: PowerFlowResult | None, show_flow: bool = True, outage: Branch | None = None,
-    *, show_voltage: bool = False, english: bool = False,
+    *, show_voltage: bool = False, english: bool = False, viewport: tuple[int, int] | None = None,
 ) -> go.Figure:
     labels = ENGLISH_LABELS if english else {}
 
     def text(label):
         return labels.get(label, label)
 
-    figure = go.Figure()
+    traces, annotations = [], []
     tables = result.tables if result and result.summary is not None else {}
     names = net.bus.name.astype(int)
     ieee = net.name == "case14"
     portugal_demo = net.name == PORTUGAL_DEMO_CASE
     transmission = net.name == PORTUGAL_TRANSMISSION_CASE
     compact = ieee or portugal_demo or transmission
+    margin = dict(l=12, r=12, t=22 if transmission else 14, b=14)
     if ieee:
         positions = BUS_POSITIONS
     elif portugal_demo:
         positions = PORTUGAL_DEMO_POSITIONS
     elif transmission:
-        positions = TRANSMISSION_POSITIONS
+        positions, x_range, y_range = _transmission_layout(viewport, margin)
     else:
         positions = _radial_positions(net)
+    bar_halves = TRANSMISSION_BAR_HALF if transmission else dict.fromkeys(positions, BAR_HALF)
     flow_scale = 90 if transmission else 35 if ieee else 0.3
     arrow_size = 10 if compact else 7
-    violations = {issue.index: issue.constraint for issue in result.violations if issue.element == "bus"} if tables else {}
-    overloads = {(issue.element, issue.index) for issue in result.violations if issue.constraint == "overload"} if tables else set()
+    violations = {(issue.element, issue.index): issue for issue in result.violations} if tables else {}
     unsupplied = set(result.topology.unsupplied_buses) if result else set()
 
     parallel = defaultdict(list)
@@ -287,8 +344,14 @@ def network_diagram(
             if net[kind].at[index, "in_service"] or (kind, index) == outage:
                 parallel[tuple(sorted((a, b)))].append((kind, index))
     # Route each parallel circuit separately so one opening leaves the others visible.
-    offsets = {key: (position - (len(group) - 1) / 2) * 0.9
+    lane_spacing = 1.05 if transmission else 0.9
+    offsets = {key: (position - (len(group) - 1) / 2) * lane_spacing
                for group in parallel.values() for position, key in enumerate(group)}
+    # Stagger badges on parallel circuits and keep them clear of transformer symbols.
+    badge_positions = {
+        key: (0.18 if position % 2 == 0 else 0.82) if key[0] == "trafo" else 0.5
+        for group in parallel.values() for position, key in enumerate(group) if key in violations
+    }
 
     for kind, label, p_columns, i_columns in (
         ("line", "Linha", ("p_from_mw", "p_to_mw"), ("i_from_ka", "i_to_ka")),
@@ -301,10 +364,23 @@ def network_diagram(
                 continue
             first, second = (row[terminal] for terminal in BRANCH_TERMINALS[kind])
             isolated = first in unsupplied and second in unsupplied
+            overload = violations.get(key) if not (opened or isolated) else None
             a, b = names.at[first], names.at[second]
             x0, y0 = positions[a]
             x1, y1 = positions[b]
             ports = (PORTS[(a, b)] if (a, b) in PORTS else PORTS[(b, a)][::-1]) if ieee else (0, 0)
+            offset = offsets[key] if a < b else -offsets[key]
+            if transmission:
+                pair = tuple(sorted((a, b)))
+                if pair in TRANSMISSION_PORTS:
+                    ports = TRANSMISSION_PORTS[pair]
+                    if a > b:
+                        ports = ports[::-1]
+                else:
+                    side = 1 if x0 < x1 else -1
+                    ports = side * bar_halves[a], -side * bar_halves[b]
+                ports = ports[0] + offsets[key], ports[1] + offsets[key]
+                offset = 0
             hover = f"<b>{text(label)} {branch_connection(net, key)}</b>"
             powers = None
             if opened:
@@ -317,16 +393,13 @@ def network_diagram(
                 current = max(solved[column] for column in i_columns)
                 hover += (f"<br>{text('P nos terminais')}: {powers[0]:z.4f} / {powers[1]:z.4f} MW"
                           f"<br>{text('I máxima')}: {current:.4f} kA")
-                if key in overloads:
-                    hover += f"<br>{text('Sobrecarga')}: {solved.loading_percent:.1f}%"
-            offset = offsets[key] if a < b else -offsets[key]
-            if transmission and a in PARALLEL_BUS_HALF and b in PARALLEL_BUS_HALF:
-                port = -offset if y1 > y0 else offset
-                ports, offset = (port, port), 0
-            state_color = UNSUPPLIED if isolated else VIOLATION if key in overloads else None
-            _draw_branch(figure, (x0 + ports[0], y0), (x1 + ports[1], y1), key,
+                if overload:
+                    hover += (f"<br><b>{text('Sobrecarga')}</b>: {overload.value:.5f}%"
+                              f" ({text('Limite')}: {overload.limit:g}%)")
+            state_color = UNSUPPLIED if isolated else VIOLATION if overload else None
+            _draw_branch(traces, annotations, (x0 + ports[0], y0), (x1 + ports[1], y1), key,
                          hover + "<extra></extra>", powers, show_flow, opened, state_color, flow_scale, arrow_size,
-                         offset)
+                         offset, overload=overload, badge_position=badge_positions.get(key, 0.5))
 
     active_load = net.load.loc[net.load.in_service]
     demand = (active_load.p_mw * active_load.scaling).groupby(active_load.bus).sum()
@@ -341,20 +414,20 @@ def network_diagram(
     for index, number in names.items():
         x, y = positions[number]
         key = ("bus", index)
-        bar_half = PARALLEL_BUS_HALF.get(number, BAR_HALF) if transmission else BAR_HALF
+        bar_half = bar_halves[number]
         if index in slack or index in generators:
             label = "R" if index in slack else "G"
             description = "Referência" if index in slack else "Gerador PV"
             setpoint = slack[index] if index in slack else generators[index]
             port = x - 0.24 if ieee and number == 6 else x
-            generator_offset = -0.95
+            end = (port, y + 0.82) if ieee else (x - 0.95, y + 0.62)
             if transmission:
-                generator_offset = 1.95 if number == 119 else -1.95
-            end = (port, y + 0.82) if ieee else (x + generator_offset, y + 0.62)
-            _draw_device(figure, (port, y), end, key, label, "circle", GENERATOR,
+                port = x + {119: 1.65, 122: -1.8, 131: -1.8}.get(number, -min(1.45, bar_half))
+                end = (port, y + 1.05)
+            _draw_device(traces, annotations, (port, y), end, key, label, "circle", GENERATOR,
                          f"{text(description)} · B{number}<br>{text('Ajuste de tensão')}: {setpoint:.3f} p.u.<extra></extra>")
         elif index in fixed_mw:
-            _draw_device(figure, (x - bar_half, y), (x - 0.92, y + 0.47), key, "G", "circle", GENERATOR,
+            _draw_device(traces, annotations, (x - bar_half, y), (x - 0.92, y + 0.47), key, "G", "circle", GENERATOR,
                          f"{text('Geração fixa (PQ)')} · B{number}<br>{fixed_mw[index]:g} MW {text('programados')}<extra></extra>")
         if index in demand:
             port = x - 0.29 if ieee and number == 3 else x + 0.23
@@ -362,14 +435,18 @@ def network_diagram(
             if ieee and number in (4, 5, 6, 9):
                 side = -1 if number in (5, 6) else 1
                 port, end = x + side * BAR_HALF, (x + side * 0.97, y - 0.73)
+            if transmission:
+                port = x + {119: 1.4, 122: 1.85, 131: 1.55}.get(number, 0.25)
+                end = (port, y - 1.0)
             magnitude = f"{demand[index]:.2f} MW" if ieee or transmission else f"{1000 * demand[index]:.2f} kW"
-            _draw_device(figure, (port, y), end, key, "", "triangle-down", LOAD,
+            _draw_device(traces, annotations, (port, y), end, key, "", "triangle-down", LOAD,
                          f"{text('Carga')} · {text('Barramento')} {number}<br>{magnitude} {text('programados')}<extra></extra>")
         if index in shunts:
             end = (x + 1.52, y - 0.71) if ieee else (x + 1.18, y - 0.68)
-            if transmission and number == 89:
-                end = (x + 1.85, y - 0.57)
             port = x + bar_half if end[0] > x else x - bar_half
+            if transmission:
+                dx, dy = {50: (-1.55, -0.95), 85: (1.1, -0.95), 89: (-1.65, 0.95)}.get(number, (bar_half, -0.95))
+                port, end = x + dx, (x + dx, y + dy)
             q = shunts.at[index]
             if q < 0:
                 label, symbol, description = "C", "capacitor", "Condensador shunt"
@@ -377,79 +454,96 @@ def network_diagram(
                 label, symbol, description = "L", "reactor", "Reator shunt"
             else:
                 label, symbol, description = "Z", "impedance", "Impedância shunt"
-            _draw_device(figure, (port, y), end, key, label, symbol, SHUNT,
-                         f"{text(description)} · B{number}<br>{text('Potência reativa nominal')}: {abs(q):g} MVAr<extra></extra>")
+            _draw_device(traces, annotations, (port, y), end, key, label, symbol, SHUNT,
+                         f"{text(description)} · B{number}<br>{text('Potência reativa nominal')}: {abs(q):g} MVAr<extra></extra>",
+                         label_side=-1 if transmission and port < x else 1)
         if index in injection:
             mw = injection[index]
             rise = 1.43 if number == 9 else 0.80 if y == 10 else 1.02
-            if transmission and number == 119:
-                rise = 1.95
-            end = (x + (1.68 if transmission else 1.30), y + rise)
-            _draw_device(figure, (x + bar_half, y), end, key, "S", "inverter", SOLAR,
-                         f"Solar · B{number}<br>{mw:g} MW {text('programados')}<extra></extra>")
-            figure.add_annotation(x=end[0], y=end[1], yshift=15, text=f"{mw:g} MW", showarrow=False,
-                                  font=dict(size=11, color=SOLAR), captureevents=False)
+            port, end = x + bar_half, (x + 1.30, y + rise)
+            if transmission:
+                dx, dy = TRANSMISSION_SOLAR_PORTS[number]
+                port, end = x + dx, (x + dx, y + dy)
+            _draw_device(traces, annotations, (port, y), end, key, "S", "inverter", SOLAR,
+                         f"Solar · B{number}<br>{mw:g} MW {text('programados')}<extra></extra>",
+                         label_side=-1 if transmission and port < x else 1)
+            label_shift = 28 if transmission and number == 122 else 15
+            annotations.append(dict(x=end[0], y=end[1], yshift=label_shift if end[1] > y else -label_shift,
+                                    text=f"{mw:g} MW", showarrow=False,
+                                    font=dict(size=11, color=SOLAR), captureevents=False))
 
         nominal = net.bus.at[index, "vn_kv"]
         color = nominal_voltage_color(nominal)
-        condition = violations.get(index)
+        issue = violations.get(key) if index not in unsupplied else None
         label_color = "#E7F0FA"
-        if condition:
+        if issue:
             color = label_color = VIOLATION
         if index in unsupplied:
             color = label_color = UNSUPPLIED
         hover = f"<b>{text('Barramento')} {number}</b><br>{nominal:g} kV {text('nominais')}"
-        if "bus" in tables:
+        if issue:
+            above = issue.constraint == "overvoltage"
+            condition = text("Sobretensão" if above else "Subtensão")
+            hover += (f"<br><b>{condition}</b>: {issue.value:.6f} p.u."
+                      f" ({text('Limite')}: {issue.limit:g} p.u.)")
+        elif "bus" in tables:
             hover += f"<br>{text('Tensão')}: {tables['bus'].at[index, 'vm_pu']:.5f} p.u."
         if index in demand:
             hover += f"<br>{text('Carga programada')}: {demand[index]:.4f} MW"
-        if condition:
-            hover += f"<br>{text('Sobretensão' if condition == 'overvoltage' else 'Subtensão')}"
         if index in unsupplied:
             hover += f"<br>{text('Sem alimentação')}"
 
-        figure.add_scatter(
-            x=[x - bar_half, x, x + bar_half], y=[y, y, y], mode="lines+markers", customdata=[key] * 3,
+        bus_points = (-1, -0.5, 0, 0.5, 1) if transmission else (-1, 0, 1)
+        traces.append(dict(
+            x=[x + bar_half * point for point in bus_points], y=[y] * len(bus_points),
+            mode="lines+markers", customdata=[key] * len(bus_points),
             line=dict(color=color, width=6 if compact else 4), marker=dict(size=19, color="rgba(0,0,0,0)"),
             hovertemplate=hover + "<extra></extra>", showlegend=False,
-        )
+        ))
         # Keep bus labels outside Plotly's selectable traces.
         label_x = x + LABEL_OFFSETS.get(number, -0.61) if ieee else x
         label_y = y + 0.30 if ieee else y
         label_size = 14 if compact else 9
-        label_direction = -1 if transmission and number in (43, 50, 83, 85) else 1
-        label_shift = 17 if transmission and number == 89 else 0
-        figure.add_annotation(
+        if transmission:
+            label_x += TRANSMISSION_LABEL_OFFSETS.get(number, 0)
+        label_direction = -1 if transmission and number in TRANSMISSION_LABELS_BELOW else 1
+        annotations.append(dict(
             x=label_x, y=label_y, xref="x", yref="y", text=f"B{number}",
-            xshift=label_shift, yshift=label_direction * (0 if ieee else 12 if compact else 7),
+            yshift=label_direction * (0 if ieee else 12 if compact else 7),
             font=dict(size=label_size, color=label_color, weight=650), showarrow=False, captureevents=False,
-        )
-        if show_voltage and "bus" in tables:
-            figure.add_annotation(
-                x=label_x, y=label_y, yshift=label_direction * (25 if compact and not ieee else 16),
-                xshift=-13 if ieee and number == 6 else label_shift,
-                text=f"{tables['bus'].at[index, 'vm_pu']:.3f}", showarrow=False, captureevents=False,
+        ))
+        voltage_shift = label_direction * (25 if compact and not ieee else 16)
+        if issue:
+            direction = "↑" if above else "↓"
+            _draw_violation_badge(annotations, label_x, label_y, f"{direction} {issue.value:.3f} p.u.",
+                                  yshift=voltage_shift + 3 * label_direction)
+        elif show_voltage and "bus" in tables:
+            annotations.append(dict(
+                x=label_x, y=label_y, yshift=voltage_shift,
+                xshift=-13 if ieee and number == 6 else 0,
+                text=f"{tables['bus'].at[index, 'vm_pu']:.3f} p.u.", showarrow=False, captureevents=False,
                 font=dict(size=10, color=label_color),
-            )
+            ))
 
-    xs, ys = zip(*positions.values(), strict=True)
-    side_padding = 2.7 if transmission else 2.0
-    x_range = [0.55, 16.25] if ieee else [min(xs) - side_padding, max(xs) + side_padding]
-    y_range = [-0.63, 11.28] if ieee else [min(ys) - 1.5, max(ys) + (2.0 if transmission else 1.65)]
-    figure.update_layout(
-        height=540, margin=dict(l=12, r=12, t=14, b=14),
+    if not transmission:
+        xs, ys = zip(*positions.values(), strict=True)
+        x_range = [0.55, 16.25] if ieee else [min(xs) - 2.0, max(xs) + 2.0]
+        y_range = [-0.63, 11.28] if ieee else [min(ys) - 1.5, max(ys) + 1.65]
+    for trace in traces:
+        if "customdata" in trace and "selected" not in trace:
+            trace.update(selected=dict(marker=dict(color=SELECTED, size=8, opacity=1)),
+                         unselected=dict(marker=dict(opacity=1)))
+    # Validate the traces and annotations together to avoid rebuilding the layout for each label.
+    return go.Figure(data=traces, layout=dict(
+        height=540, margin=margin,
+        annotations=annotations,
         paper_bgcolor=BACKGROUND, plot_bgcolor=BACKGROUND, font=dict(color="#E7F0FA", size=13),
         xaxis=dict(visible=False, range=x_range, constrain="domain"),
         yaxis=dict(visible=False, range=y_range, scaleanchor="x", constrain="domain"),
         hoverlabel=dict(bgcolor="#192A3E", font_color="#E7F0FA", bordercolor="#48627D"),
-        clickmode="event+select", dragmode="pan", hovermode="closest", uirevision=f"{net.name}-single-line",
-    )
-    figure.update_traces(
-        selected=dict(marker=dict(color=SELECTED, size=8, opacity=1)),
-        unselected=dict(marker=dict(opacity=1)),
-        selector=lambda trace: trace.customdata is not None and trace.selected.marker.size is None,
-    )
-    return figure
+        clickmode="event+select", dragmode="pan", hovermode="closest",
+        uirevision=f"{net.name}-single-line-{viewport if transmission else None}",
+    ))
 
 
 def highlight_equipment(figure: go.Figure, selected: tuple[str, int]) -> None:

@@ -22,11 +22,11 @@ python3 -m venv .venv
 .venv/bin/python -m streamlit run app.py
 ```
 
-Open `http://127.0.0.1:8501`. **Solar connection case** opens with a 600 MW request at B122, base demand and transformer #538 open in the diagram. The case runs the intact network and all 28 single outages locally. Change the operating point or network state to inspect the result, then download the corresponding contingency register. [Three-minute walkthrough](docs/DEMO_BRIEF.md#three-minute-walkthrough)
+Open `http://127.0.0.1:8501`. The dashboard opens with 600 MW of solar at B122, base demand and transformer #538 open in the diagram. Use **Carga da rede (MW)**, **Rede no unifilar** and **Injeção solar** to configure the AC operating point. Open line 83–100 (#233) to see flow reroute through the mesh, or open line 100–240 (#283) to see B240 lose its reference connection. [Three-minute walkthrough](docs/DEMO_BRIEF.md#three-minute-walkthrough)
 
-Under **Fluxo AC**, change the load to update the single-line diagram. In **Contingências N‑1**, use **Comparar as 28 saídas** and select a row, or select an outage directly. Open line 83–100 (#233) to see flow reroute through the mesh. Open line 100–240 (#283) to see B240 lose its reference connection.
+**Avaliar N‑1** runs the intact network and all 28 single branch outages at the selected demand and solar setting. Select a row to show its outage in the diagram. When solar is enabled, the N‑1 analysis also provides a downloadable CSV register.
 
-Under **Ligação solar**, enter the desired consumption directly in **Carga da rede (MW)**. The diagram updates with the selected connection bus, injection and topology. Set the two separate comparison loads in **Opções solares**. **Comparar 4 cenários** runs the solar sweep. Select a table row to load its consumption and topology, then use the buttons to show the last passing or first critical sample. Click a bus, branch or device to inspect it. The diagram offers flow arrows and optional bus voltage values.
+With solar enabled, open **Varredura solar**, set the two comparison loads and branch, then click **Comparar 4 cenários**. Select a scenario in **Análise → Solar** and choose an injection point on the timeline above the diagram legend. You can also use the shortcuts for the last passing and first critical samples. Click a bus, branch or device to inspect it across points. The diagram shows flow arrows and bus voltages in p.u. by default.
 
 Run `python -m gridscope` for the terminal summary or add `--details` for the equipment and electrical result tables. Use `--load-scale 1.10` to study a 10% increase in fixed active and reactive load. Run `python -m pytest -q` to run the tests. Use the virtual environment’s interpreter or activate the environment first.
 
@@ -39,10 +39,6 @@ python -m gridscope --case ieee14 --details
 ```
 
 `--solar-bus` uses the displayed bus number. `--solar-outage` uses the branch type (`line` or `trafo`) and its displayed ID. In the demo, `trafo 538` is one of the three transformers between B83 and B122. The default is `--case portugal-tx`. The earlier cases are available as `--case portugal-14` for the 14-bus rural section, `--case portugal` for the full rural snapshot and `--case ieee14` for the IEEE benchmark.
-
-## Scenario interpretation
-
-**Revisão dos resultados por IA** gives you a second reading of the GridScope calculations. Put your key after `OPENROUTER_API_KEY=` in the project-root `.env` file, then click **Executar cenário** in the header. The review uses the active operating point, applied limits, reference values and any N‑1 or solar comparison already run for the active setup. It highlights violations, small margins, changes in flow and limits of the available evidence. The app uses ERNIE 5.5 Flash Preview on OpenRouter. [API keys](https://openrouter.ai/keys) · [Model](https://openrouter.ai/baidu/ernie-5.5-flash-preview:free)
 
 ## Python API
 

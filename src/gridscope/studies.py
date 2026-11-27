@@ -169,6 +169,8 @@ def run_solar_screen(
     max_mw: float,
     samples: int = 13,
     assumptions: IllustrativeLimits | None = None,
+    *,
+    capture_phasors: bool = False,
 ) -> tuple[SolarScreen, ...]:
     """Sample upward from zero for each demand level, stopping on the first failed check."""
     if bus not in net.bus.index or not net.bus.at[bus, "in_service"]:
@@ -188,7 +190,7 @@ def run_solar_screen(
             points = []
             for mw in np.linspace(0.0, max_mw, samples):
                 scenario.sgen.at[generator, "p_mw"] = mw
-                point = SolarPoint(float(mw), run_power_flow(scenario, assumptions))
+                point = SolarPoint(float(mw), run_power_flow(scenario, assumptions, capture_phasors=capture_phasors))
                 points.append(point)
                 if not point.passes:
                     break
