@@ -10,6 +10,9 @@ from pandapower.auxiliary import pandapowerNet
 
 VOLTAGE_TOLERANCE_PU = 1e-6
 LOADING_TOLERANCE_PERCENT = 1e-4
+DISPATCH_TOLERANCE = 1e-3  # MW or MVAr, matching the snapshot's published precision.
+GENERATION_ELEMENTS = ("ext_grid", "gen", "sgen")
+DISPATCH_BOUNDS = {"p_mw": ("min_p_mw", "max_p_mw", "MW"), "q_mvar": ("min_q_mvar", "max_q_mvar", "MVAr")}
 
 
 @dataclass(frozen=True)
@@ -68,6 +71,33 @@ def resolve_limits(net: pandapowerNet, assumptions: IllustrativeLimits | None = 
         "line": _branch_limits(net, "line", "max_i_ka", assumptions.line_ka),
         "trafo": _branch_limits(net, "trafo", "sn_mva", assumptions.trafo_mva),
     }
+
+
+def resolve_dispatch_limits(net: pandapowerNet, active_buses: pd.Index) -> dict[str, pd.DataFrame]:
+    tables = {}
+    columns = [column for lower, upper, _ in DISPATCH_BOUNDS.values() for column in (lower, upper)]
+    for element in GENERATION_ELEMENTS:
+        inputs = net[element]
+        bounds = inputs.loc[inputs.in_service & inputs.bus.isin(active_buses)].reindex(columns=columns).astype(float)
+        bounds = bounds.where(np.isfinite(bounds))
+        for lower, upper, _ in DISPATCH_BOUNDS.values():
+            bounds.loc[bounds[lower] > bounds[upper], [lower, upper]] = np.nan
+        bounds["source"] = bounds.notna().sum(axis=1).map({0: "missing", 4: "case"}).fillna("partial case")
+        if "limit_source" in inputs:
+            bounds.loc[bounds.source.eq("case") & inputs.limit_source.eq("illustrative"), "source"] = "illustrative"
+        tables[element] = bounds
+    return tables
+
+
+def assess_dispatch_limits(results: dict[str, pd.DataFrame]) -> tuple[Violation, ...]:
+    violations = []
+    for element in GENERATION_ELEMENTS:
+        table = results[element]
+        for power, (lower, upper, unit) in DISPATCH_BOUNDS.items():
+            for bound, excess in ((lower, table[lower] - table[power]), (upper, table[power] - table[upper])):
+                for index, row in table.loc[excess > DISPATCH_TOLERANCE].iterrows():
+                    violations.append(Violation(element, index, bound, row[power], row[bound], unit, row.source))
+    return tuple(violations)
 
 
 def assess_limits(net: pandapowerNet, results: dict[str, pd.DataFrame]) -> tuple[Violation, ...]:

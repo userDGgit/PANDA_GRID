@@ -10,22 +10,26 @@ from gridscope.calculations import (
     show_contingency_calculations, show_difference, show_equipment_calculations, show_scenario_calculations,
     show_solar_calculations,
 )
+from gridscope.connection import (
+    REQUEST_MW, SOLAR_BUS, STUDY_OUTAGES, connection_diagram_section, connection_point, connection_scenarios,
+    connection_summary, load_connection_case, run_connection_study,
+)
 from gridscope.diagram import (
-    GENERATOR, LINE, LOAD, OUTAGE, SHUNT, SOLAR, TRANSFORMER, UNSUPPLIED, VIOLATION,
+    GENERATOR, LINE, LINE_LOADING, LOAD, OUTAGE, SHUNT, SOLAR, TRANSFORMER, UNSUPPLIED, VIOLATION,
     highlight_equipment, network_diagram, nominal_voltage_color, shunt_reactive_power,
 )
 from gridscope.network import load_portugal_transmission
 from gridscope.power_flow import FlowStatus, run_power_flow
 from gridscope.studies import (
-    BRANCH_TERMINALS, SOLAR_GENERATOR_TYPE, SOLAR_VOLTAGE_CAP_PU, TRANSMISSION_SOLAR_MAX_MW, TRANSMISSION_SOLAR_OUTAGE,
-    N1Status, assess_n1_point, branch_connection, branch_outages, contingency_table, limit_coverage,
-    operating_case, run_n_minus_one, run_solar_screen, unsupplied_buses,
+    BRANCH_TERMINALS, SOLAR_GENERATOR_TYPE, TRANSMISSION_SOLAR_MAX_MW, TRANSMISSION_SOLAR_OUTAGE,
+    N1Status, assess_n1_point, branch_connection, branch_label, branch_outages, contingency_table, limit_coverage,
+    operating_case, run_n_minus_one, run_solar_screen, scheduled_demand_mw, unsupplied_buses,
 )
 
 STATUS_LABELS = {
     FlowStatus.CONVERGED: "Fluxo convergente",
     FlowStatus.MISSING_REFERENCE: "Referência em falta",
-    FlowStatus.ISLANDED: "Ilha sem alimentação",
+    FlowStatus.ISLANDED: "Ilha sem referência",
     FlowStatus.NON_CONVERGED: "Fluxo não convergente",
     FlowStatus.INVALID_RESULTS: "Resultados inválidos",
     FlowStatus.UNBALANCED: "Falha no balanço de potência",
@@ -34,10 +38,14 @@ EQUIPMENT = {"bus": "Barramento", "line": "Linha", "trafo": "Transformador"}
 DEFAULT_SOLAR_BUS = 122
 DEFAULT_SOLAR_MW = 600.0
 REFERENCE_BUS = ("bus", 239)
-VIOLATION_LABELS = {"overvoltage": "Sobretensão", "undervoltage": "Subtensão", "overload": "Sobrecarga"}
+VIOLATION_LABELS = {
+    "overvoltage": "Sobretensão", "undervoltage": "Subtensão", "overload": "Sobrecarga",
+    "min_p_mw": "Geração abaixo de P mín.", "max_p_mw": "Geração acima de P máx.",
+    "min_q_mvar": "Geração abaixo de Q mín.", "max_q_mvar": "Geração acima de Q máx.",
+}
 N1_LABELS = {
     N1Status.PASSED: "Dentro dos limites", N1Status.VIOLATION: "Violação de limite",
-    N1Status.ISLANDED: "Ilha sem alimentação", N1Status.UNVERIFIED: "Por verificar",
+    N1Status.ISLANDED: "Ilha sem referência", N1Status.UNVERIFIED: "Por verificar",
 }
 VOLTAGE_COLUMNS = {
     "vm_pu": "Tensão (p.u.)", "vm_kv": "Tensão (kV)", "va_degree": "Ângulo (°)",
@@ -89,9 +97,16 @@ def equipment_label(net, key, *, compact=False):
     return f"{name} {branch_connection(net, key)}"
 
 
+def violation_equipment(net, issue):
+    if issue.element in EQUIPMENT:
+        return equipment_label(net, (issue.element, issue.index))
+    bus = net[issue.element].at[issue.index, "bus"]
+    label = "Referência" if issue.element == "ext_grid" else "Gerador"
+    return f"{label} #{issue.index} · B{net.bus.at[bus, 'name']}"
+
+
 def violation_label(net, issue):
-    label = equipment_label(net, (issue.element, issue.index))
-    return (f"{label} · {VIOLATION_LABELS[issue.constraint]} "
+    return (f"{violation_equipment(net, issue)} · {VIOLATION_LABELS[issue.constraint]} "
             f"({issue.value:.7g} {issue.unit} · limite {issue.limit:g} {issue.unit})")
 
 
@@ -231,11 +246,6 @@ def show_equipment_values(net, result, base, outage, kind, index):
         show_specs([(label, f"{current - reference:+z.4f} {unit}")])
 
 
-def scheduled_demand_mw(net):
-    active = net.load.loc[net.load.in_service]
-    return (active.p_mw * active.scaling).sum()
-
-
 def show_study_status(net, demand_mw, result, base):
     summary = result.summary
     cards = st.columns(4, gap=None)
@@ -282,7 +292,7 @@ def show_results(net, result):
     with tabs[0]:
         if result.violations:
             rows = [{
-                "Elemento": equipment_label(net, (issue.element, issue.index)),
+                "Elemento": violation_equipment(net, issue),
                 "Restrição": VIOLATION_LABELS[issue.constraint], "Valor": round(issue.value, 5),
                 "Limite": issue.limit, "Unidade": issue.unit,
             } for issue in result.violations]
@@ -308,13 +318,17 @@ def show_schematic(net, result, outage, context, point, *, has_results):
     solved = result.summary is not None
     show_flow = flow.toggle("Setas de fluxo", value=True, key="show_flow_arrows", disabled=not solved)
     show_voltage = voltage.toggle("Tensões (p.u.)", value=True, key="show_bus_voltages", disabled=not solved)
-    heading.html(f'<p class="diagram-context">{escape(context)}</p>')
+    description = escape(context)
+    heading.html(f'<p class="diagram-context" title="{description}">{description}</p>')
     with st.container(key="diagram_viewport"):
-        measured = diagram_size_probe(key="diagram_size", data=st.session_state.get("diagram_size", {}).get("size"),
-                                      width=1, height=1, on_size_change=lambda: None).get("size")
-        viewport = tuple(measured) if isinstance(measured, list) and len(measured) == 2 and all(
+        viewport = st.session_state.get("diagram_viewport_size")
+        measured = diagram_size_probe(key="diagram_size", data=viewport, width=1, height=1,
+                                      on_size_change=lambda: None).get("size")
+        if isinstance(measured, list) and len(measured) == 2 and all(
             type(value) is int and value > 0 for value in measured
-        ) else None
+        ):
+            viewport = tuple(measured)
+            st.session_state["diagram_viewport_size"] = viewport
         figures = st.session_state.setdefault("diagram_figures", {})
         view = (point, show_flow, show_voltage, viewport)
         if view not in figures:
@@ -322,6 +336,8 @@ def show_schematic(net, result, outage, context, point, *, has_results):
                 figures.pop(next(iter(figures)))
             figures[view] = network_diagram(net, result, show_flow, outage, show_voltage=show_voltage, viewport=viewport)
         figure = figures[view]
+        if viewport:
+            figure.layout.height = viewport[1]
         highlight_equipment(figure, st.session_state.get("equipment", REFERENCE_BUS))
         st.plotly_chart(
             figure, key="topology", theme=None, on_select=select_from_diagram,
@@ -347,6 +363,8 @@ def show_schematic_legend(net, result, outage, solar):
         items.append(("inverter", "", SOLAR, "Inversor solar"))
     voltage = [("bar", "━", nominal_voltage_color(kv), f"{kv:g} kV")
                for kv in sorted(net.bus.vn_kv.unique(), reverse=True)]
+    if result.summary and result.tables["line"].loading_percent.notna().any():
+        voltage.append(("loading", "◕", LINE_LOADING, "Carregamento da linha (% do limite)"))
     if any(issue.constraint == "overload" for issue in result.violations):
         voltage.append(("violation", "%", VIOLATION, "Sobrecarga térmica"))
     if any(issue.element == "bus" for issue in result.violations):
@@ -437,13 +455,11 @@ def focus_solar_bus():
     st.session_state["equipment"] = ("bus", st.session_state.get("solar_bus", DEFAULT_SOLAR_BUS))
 
 
-def show_scenario_controls(net, reference_demand_mw):
+def show_scenario_controls(net, reference_demand_mw, columns):
     st.session_state.setdefault("demand_mw", reference_demand_mw)
     st.session_state.setdefault("solar_mw", DEFAULT_SOLAR_MW)
     st.session_state.setdefault("outage", TRANSMISSION_SOLAR_OUTAGE)
-    load, topology, injection, connection, power, n1, sweep = st.columns(
-        [1.15, 1.65, 1, 1.03, 1.2, .95, 1.06], gap="small", vertical_alignment="bottom",
-    )
+    load, topology, injection, connection, power, n1, sweep = columns
     outages = branch_outages(net)
     buses = net.bus.index[net.bus.in_service].tolist()
     demand_mw = load.number_input(
@@ -456,7 +472,7 @@ def show_scenario_controls(net, reference_demand_mw):
     )
     solar_enabled = injection.toggle(
         "Injeção solar", value=True, key="solar_enabled", persist_state="page",
-        help=f"Aplica a injeção e o limite de {SOLAR_VOLTAGE_CAP_PU:g} p.u. aos ajustes de tensão.",
+        help="Aplica a injeção solar com os ajustes de tensão do caso publicados pelo ATTEST.",
     )
     bus = connection.selectbox(
         "Barramento solar", buses, index=buses.index(DEFAULT_SOLAR_BUS), key="solar_bus", persist_state="page",
@@ -486,7 +502,7 @@ def show_scenario_controls(net, reference_demand_mw):
                                          key="solar_ceiling", persist_state="page", required=True)
         samples = fields[1].number_input("Pontos por cenário", min_value=2, max_value=51, value=17,
                                          key="solar_samples", persist_state="page", required=True)
-        st.caption(f"Injeção a fator de potência unitário. Ajustes de tensão limitados a {SOLAR_VOLTAGE_CAP_PU:g} p.u. no estudo solar.")
+        st.caption("Injeção a fator de potência unitário. O caso conserva os ajustes de tensão publicados.")
         if first_demand >= second_demand:
             st.warning("Para comparar os quatro cenários, o consumo 1 deve ser inferior ao consumo 2.")
         scales = (first_demand / reference_demand_mw, second_demand / reference_demand_mw)
@@ -526,7 +542,7 @@ def show_contingency_comparison(net, scale, outage, solar=None):
         register = table.assign(
             case=net.name, load_scale=scale, demand_mw=scheduled_demand_mw(net) * scale,
             solar_bus=bus_number, solar_mw=mw, solar_q_mvar=0.0,
-            voltage_setpoint_cap_pu=SOLAR_VOLTAGE_CAP_PU, intact_assessment=base_status.value,
+            intact_assessment=base_status.value,
         )
     table["outage"] = [equipment_label(net, branch) for branch in branches]
     table["status"] = table["status"].map(STATUS_LABELS)
@@ -551,7 +567,7 @@ def show_contingency_comparison(net, scale, outage, solar=None):
         "outage": "Ramo retirado", "assessment": "Avaliação N‑1", "status": "Estado do fluxo",
         "new_violation_count": "Novas violações",
         "existing_violation_count": "Violações preexistentes",
-        "unsupplied_buses": st.column_config.TextColumn("Sem alimentação", width="medium"),
+        "unsupplied_buses": st.column_config.TextColumn("Sem referência", width="medium"),
         "delta_losses_mw": st.column_config.NumberColumn("Δ perdas (MW)", format="%.2f"),
         "bus_limit_coverage": "Limites de tensão", "line_limit_coverage": "Limites de linhas",
         "trafo_limit_coverage": "Limites de transformadores",
@@ -575,8 +591,8 @@ def show_contingency_comparison(net, scale, outage, solar=None):
     if solar is not None:
         st.download_button("Descarregar registo (CSV)", register.to_csv(index=False), mime="text/csv",
                            file_name=f"gridscope-b{bus_number}-{mw:g}mw-demand-{scale * 100:g}pct.csv", on_click="ignore")
-        st.caption("Antes de recomendar a ligação, compara a fronteira em B239 com o modelo ATTEST completo "
-                   "e verifica a capacidade de geração P/Q.")
+        st.caption("Triagem de tensão e carregamento no recorte. Abre Estudo de ligação no cabeçalho para "
+                   "verificar o despacho P/Q na rede completa.")
 
 
 def choose_solar_scenario(screens, demands):
@@ -634,12 +650,160 @@ def show_solar_comparison(net, screens, current):
         result = critical.result
         if result.violations:
             st.caption(" · ".join(violation_label(net, issue) for issue in result.violations))
+        elif result.summary is not None:
+            st.caption("Cobertura de limites incompleta.")
         else:
             status = STATUS_LABELS[result.status]
             buses = unsupplied_buses(net, result)
             st.caption(f"{status} · {buses}" if buses else status)
     else:
         st.caption("O cenário passou até ao máximo testado.")
+
+
+@st.cache_data(show_spinner=False, max_entries=4)
+def dashboard_connection(hourly, scale):
+    return run_connection_study(hours=range(24) if hourly else None, demand_scale=scale)
+
+
+@st.cache_data(show_spinner=False, max_entries=4)
+def dashboard_connection_case(hour=None):
+    return load_connection_case(hour)
+
+
+@st.cache_data(show_spinner=False, max_entries=12)
+def dashboard_connection_point(hour, scale, injection, redispatch, outage):
+    return connection_point(dashboard_connection_case(hour), injection, redispatch, outage,
+                            demand_scale=scale, capture_phasors=True)
+
+
+def switch_connection_mode():
+    connection_mode = not st.session_state.get("connection_mode", False)
+    if connection_mode:
+        st.session_state["model_equipment"] = st.session_state.get("equipment", REFERENCE_BUS)
+    st.session_state.update(connection_mode=connection_mode,
+                            analysis_tab="Estudo de ligação" if connection_mode else "Cálculos")
+    st.session_state["equipment"] = ("bus", SOLAR_BUS) if connection_mode else st.session_state.get(
+        "model_equipment", REFERENCE_BUS,
+    )
+
+
+def reset_demand(net, connection_mode):
+    if connection_mode:
+        st.session_state["connection_demand_mw"] = float(scheduled_demand_mw(dashboard_connection_case()))
+    else:
+        st.session_state["demand_mw"] = float(scheduled_demand_mw(net))
+
+
+def show_connection_controls(net, columns):
+    load, topology, data, time, preset, _, run = columns
+    study = data.selectbox("Dados de operação", ("Caso publicado", "24 horas ATTEST"),
+                           key="connection_operating_data", persist_state="page")
+    hourly = study == "24 horas ATTEST"
+    hour = time.selectbox("Hora", range(24), index=19, format_func=lambda value: f"{value:02d}:00",
+                          key="connection_hour", persist_state="page") if hourly else None
+    reference_demand = scheduled_demand_mw(dashboard_connection_case(hour))
+    if hourly:
+        load.number_input("Carga da rede (MW)", value=float(reference_demand), format="%.1f", disabled=True)
+        scale = 1.0
+    else:
+        st.session_state.setdefault("connection_demand_mw", float(reference_demand))
+        demand = load.number_input("Carga da rede (MW)", min_value=0.0, step=10.0, format="%.1f", required=True,
+                                   key="connection_demand_mw", persist_state="page",
+                                   help=f"Escala P e Q. A carga publicada é {reference_demand:.1f} MW.")
+        scale = demand / reference_demand
+    outage = topology.selectbox(
+        "Rede no unifilar", (None, *STUDY_OUTAGES), index=1, key="connection_outage", persist_state="page",
+        format_func=lambda branch: equipment_label(net, branch, compact=True) if branch else "Rede intacta",
+        on_change=lambda: st.session_state.update(equipment=st.session_state["connection_outage"] or ("bus", SOLAR_BUS)),
+    )
+    presets = connection_scenarios(hourly)
+    selected = preset.selectbox(
+        "Cenário em B122", presets, index=presets.index((REQUEST_MW, True)), key="connection_scenario",
+        format_func=lambda point: f"{point[0]:g} MW · {'com redespacho' if point[1] else 'despacho fixo'}",
+        persist_state="page",
+    )
+    if run.button("Avaliar 24 horas" if hourly else "Avaliar ligação", key="run_connection_study", type="primary",
+                  width="stretch", help="Compara os cenários de B122 na rede intacta e em cinco saídas."):
+        st.session_state.update(connection_run_point=(hourly, scale), analysis_tab="Estudo de ligação")
+    return hour, scale, reference_demand, selected, outage
+
+
+def show_connection_study(hour, scale, selected, outage, net):
+    st.subheader("Estudo de ligação em B122")
+    st.caption("Rede intacta e cinco saídas na rede completa de 304 barramentos.")
+    hourly = hour is not None
+    point = (hourly, scale)
+    if st.session_state.get("connection_run_point") != point:
+        st.info("Avalia a ligação para comparar os cenários com a carga selecionada.")
+        if hourly:
+            st.caption("O cálculo da série horária pode demorar alguns minutos.")
+        return
+    with st.spinner("A verificar fluxos AC, limites de geração e contingências…"):
+        try:
+            register = dashboard_connection(hourly, scale)
+        except Exception:
+            logging.exception("ATTEST connection study failed")
+            st.error("O estudo falhou. Tenta avaliar novamente.")
+            st.session_state.pop("connection_run_point", None)
+            return
+    full_summary = connection_summary(register)
+    time = f"{hour:02d}:00" if hourly else "Snapshot"
+    summary = full_summary.loc[full_summary.hour.eq(time)]
+    selected_rows = register.loc[register.hour.eq(time) & register.solar_mw.eq(selected[0])
+                                 & register.redispatch.eq(selected[1])]
+    selected_topology = branch_label(net, outage) if outage else "Intact"
+    outcome = selected_rows.loc[selected_rows.outage.eq(selected_topology)].iloc[0]
+    st.markdown(f"**{N1_LABELS[outcome.assessment]}** · {selected[0]:g} MW em B122")
+    if outcome.buses_without_reference:
+        st.warning(f"{outcome.buses_without_reference} barramentos sem referência na rede completa.")
+    if outcome.violations:
+        st.caption(outcome.violations)
+
+    if not hourly:
+        intact = register.loc[register.outage.eq("Intact") & register.solar_mw.eq(REQUEST_MW)]
+        fixed, redispatched = intact.reference_p_mw
+        reference_min, reference_max = intact[["reference_min_p_mw", "reference_max_p_mw"]].iloc[0]
+        with st.expander("Geração em B239 a 600 MW"):
+            st.metric("B239 a 600 MW · despacho fixo", f"{fixed:.1f} MW" if pd.notna(fixed) else "—")
+            st.metric("B239 a 600 MW · com redespacho", f"{redispatched:.1f} MW" if pd.notna(redispatched) else "—")
+            if pd.notna(reference_min) and pd.notna(reference_max):
+                st.caption(f"Gama de geração declarada de B239 · {reference_min:g}–{reference_max:g} MW.")
+    else:
+        with st.expander("Margem térmica ao longo do dia"):
+            counts = full_summary.violating.gt(0).groupby(full_summary.solar_mw).sum()
+            st.caption("Horas com violações · " + " · ".join(f"{mw:g} MW: {count}/24" for mw, count in counts.items()))
+            margins = full_summary.pivot(index="hour", columns="solar_mw", values="thermal_margin_pp")
+            margins.columns = [f"{mw:g} MW" for mw in margins.columns]
+            st.line_chart(margins, x_label="Hora", y_label="Margem térmica (p.p.)", height=230)
+    table = summary.assign(redispatch=summary.redispatch.map({True: "Sim", False: "Não"}))
+    st.dataframe(table.drop(columns=["hour", "thermal_limit_source"]), hide_index=True, column_config={
+        "solar_mw": st.column_config.NumberColumn("Solar (MW)", format="%.0f"),
+        "redispatch": "Redespacho",
+        "curtailment_tested_mw": "Redução testada (MW)",
+        "critical_outage": "Topologia com maior carregamento",
+        "critical_branch": "Ramo mais carregado",
+        "thermal_margin_pp": st.column_config.NumberColumn("Margem térmica (p.p.)", format="%.2f"),
+        "voltage_margin_pu": st.column_config.NumberColumn("Margem de tensão (p.u.)", format="%.4f"),
+        "generation_p_margin_mw": st.column_config.NumberColumn("Margem de geração P (MW)", format="%.2f"),
+        "generation_q_margin_mvar": st.column_config.NumberColumn("Margem de geração Q (MVAr)", format="%.2f"),
+        "passed": "Dentro dos limites", "violating": "Com violações", "unresolved": "Por verificar",
+    })
+    with st.expander("Resultados por contingência"):
+        details = {
+            "outage": "Topologia",
+            "assessment": "Avaliação",
+            "buses_without_reference": "Barramentos sem referência",
+            "critical_branch": "Ramo mais carregado",
+            "max_loading_percent": st.column_config.NumberColumn("Carregamento (%)", format="%.2f"),
+            "violations": "Violações",
+        }
+        st.dataframe(selected_rows[list(details)].assign(assessment=selected_rows.assessment.map(N1_LABELS)),
+                     hide_index=True, column_config=details)
+    prefix = "gridscope-attest-horario" if hourly else "gridscope-attest-caso"
+    st.download_button("Descarregar resumo (CSV)", full_summary.to_csv(index=False), mime="text/csv",
+                       file_name=f"{prefix}-resumo.csv", on_click="ignore")
+    st.download_button("Descarregar contingências (CSV)", register.to_csv(index=False), mime="text/csv",
+                       file_name=f"{prefix}-contingencias.csv", on_click="ignore")
 
 
 def main():
@@ -667,6 +831,22 @@ def main():
             padding-block-end: .55rem; border-block-end: 1px solid var(--section-divider);
         }
         .st-key-dashboard_controls [data-testid="stHorizontalBlock"] { gap: .6rem; }
+        .st-key-dashboard_controls > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] {
+            display: grid; grid-template-columns: 1.15fr 1.65fr 1fr 1.03fr 1.2fr .95fr 1.06fr;
+        }
+        .st-key-dashboard_controls > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
+            width: auto; min-width: 0;
+        }
+        .st-key-dashboard_controls [data-testid="stHorizontalBlock"]:has(.st-key-connection_operating_data):not(:has(.st-key-connection_hour))
+        > [data-testid="stColumn"]:nth-child(3),
+        .st-key-dashboard_controls [data-testid="stColumn"]:has(.st-key-connection_scenario) { grid-column: span 2; }
+        .st-key-dashboard_controls [data-testid="stHorizontalBlock"]:has(.st-key-connection_operating_data):not(:has(.st-key-connection_hour))
+        > [data-testid="stColumn"]:nth-child(4),
+        .st-key-dashboard_controls [data-testid="stHorizontalBlock"]:has(.st-key-connection_scenario)
+        > [data-testid="stColumn"]:nth-child(6) { display: none; }
+        @media (max-width: 1199px) {
+            .st-key-dashboard_controls [data-testid="stColumn"]:has(.st-key-run_connection_study) { grid-column: span 2; }
+        }
         .st-key-dashboard_metrics [data-testid="stColumn"] {
             padding: 0 clamp(.4rem, .8vw, .85rem); min-width: 0;
         }
@@ -693,6 +873,10 @@ def main():
             gap: .15rem .5rem;
         }
         .diagram-context, .diagram-footer { font-size: .8rem; line-height: 1.35; margin: 0; color: var(--muted-text); }
+        .diagram-context {
+            display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+            block-size: 2.7em; overflow: hidden;
+        }
         .diagram-heading nav { display: flex; flex-wrap: wrap; gap: .15rem .6rem; }
         .diagram-heading a { color: var(--action-color); font-size: .79rem; white-space: nowrap; }
         .diagram-heading .panel-link { display: none; }
@@ -769,7 +953,7 @@ def main():
             display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center;
         }
         .st-key-diagram_heading [data-testid="stColumn"] { width: auto; min-width: 0; }
-        .st-key-diagram_viewport { height: clamp(300px, 70vw, 610px); flex: none; }
+        .st-key-diagram_viewport { height: clamp(300px, 70vw, 610px); flex: none; overflow: clip; }
         .st-key-diagram_viewport > .st-key-diagram_size { display: none; }
         .st-key-diagram_viewport > .st-key-topology { height: 100%; min-height: 0; }
         .st-key-dashboard_metrics [data-testid="stMetric"] > div:first-child {
@@ -805,7 +989,7 @@ def main():
         }
         button[data-testid="stBaseButton-primary"] { color: #0B1423; font-weight: 650; }
         div[data-testid="stCaptionContainer"] p { font-size: .875rem; }
-        .st-key-dashboard_schematic [data-testid="stElementContainer"][data-stale="true"] { opacity: 1; }
+        .st-key-dashboard_screen [data-testid="stElementContainer"][data-stale="true"] { opacity: 1; }
         .network-legends { display: grid; gap: .22rem; padding-top: .15rem; }
         .network-legend { display: flex; flex-wrap: wrap; gap: .22rem .72rem; font-size: .79rem; }
         .network-legend + .network-legend { color: var(--muted-text); }
@@ -872,10 +1056,8 @@ def main():
         }
         @media (min-width: 721px) and (max-width: 1199px) {
             .st-key-dashboard_controls > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] {
-                display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
-            }
-            .st-key-dashboard_controls > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
-                width: auto; min-width: 0;
+                grid-template-columns: repeat(4, minmax(0, 1fr));
+                grid-template-rows: repeat(2, minmax(4.25rem, auto));
             }
         }
         @media (min-width: 721px) and (max-width: 1099px) {
@@ -904,6 +1086,10 @@ def main():
                 width: 100%; min-width: 0;
             }
             .st-key-diagram_heading [data-testid="stColumn"]:first-child { grid-column: 1 / -1; }
+            .st-key-dashboard_controls > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] {
+                grid-template-rows: auto repeat(2, minmax(4.25rem, auto)) minmax(2.5rem, auto);
+            }
+            .diagram-context { block-size: 4.05em; -webkit-line-clamp: 3; }
             .st-key-diagram_viewport .annotation-text { font-size: clamp(8px, 2.3vw, 12px) !important; }
             .st-key-dashboard_metrics [data-testid="stColumn"] { padding: .08rem .3rem; }
             .st-key-dashboard_metrics [data-testid="stColumn"]:nth-child(odd) { border-inline-start: 0; }
@@ -912,42 +1098,74 @@ def main():
         </style>
     """)
     net = load_dashboard_case()
-    reference_demand_mw = scheduled_demand_mw(net)
+    connection_mode = st.session_state.get("connection_mode", False)
     screen = st.container(key="dashboard_screen")
     with screen, st.container(key="dashboard_header"):
-        brand, reset = st.columns([1.8, 1], gap="small", vertical_alignment="center")
-        brand.html('<header class="dashboard-brand"><h1>GridScope</h1><p>Rede portuguesa de transporte · ATTEST 2020</p></header>')
-        reset.button("Repor carga a 100%", on_click=lambda: st.session_state.update(demand_mw=reference_demand_mw))
+        brand, actions = st.columns([1.8, 1], gap="small", vertical_alignment="center")
+        subtitle = "Estudo de ligação em B122 · ATTEST 2020" if connection_mode else "Rede portuguesa de transporte · ATTEST 2020"
+        brand.html(f'<header class="dashboard-brand"><h1>GridScope</h1><p>{subtitle}</p></header>')
+        with actions.container(horizontal=True, gap="small"):
+            st.button("Voltar à modelação" if connection_mode else "Estudo de ligação", key="switch_connection_mode",
+                      type="primary", on_click=switch_connection_mode)
+            hourly = connection_mode and st.session_state.get("connection_operating_data") == "24 horas ATTEST"
+            st.button("Repor carga", key="reset_demand", disabled=hourly, on_click=reset_demand,
+                      args=(net, connection_mode))
+    screens, samples = (), {}
     with screen, st.container(key="dashboard_controls"):
-        scale, outage, solar, compare_n1, sweep = show_scenario_controls(net, reference_demand_mw)
+        columns = st.columns(7, gap="small", vertical_alignment="bottom")
+        if connection_mode:
+            hour, scale, reference_demand_mw, selected, outage = show_connection_controls(net, columns)
+            injection, redispatch = selected
+            solar = (SOLAR_BUS, injection) if injection else None
+            compare_n1, sweep = False, None
+        else:
+            reference_demand_mw = scheduled_demand_mw(net)
+            scale, outage, solar, compare_n1, sweep = show_scenario_controls(net, reference_demand_mw, columns)
     if "equipment" not in st.session_state:
         if solar is not None:
             focus_solar_bus()
         else:
             st.session_state["equipment"] = REFERENCE_BUS
 
-    screens, samples = (), {}
     if sweep and st.session_state.get("solar_study_config") == sweep:
         screens, samples = st.session_state["solar_study"]
         if st.session_state.get("solar_preview_key") == (sweep, solar[1]):
             samples = st.session_state["solar_previews"]
-    scenario, result = operating_point(net, scale, outage, solar, samples)
+    if connection_mode:
+        scenario, result = dashboard_connection_point(hour, scale, injection, redispatch, outage)
+        diagram_net = connection_diagram_section(scenario, net.bus.index)
+        diagram_point = ("connection", hour, scale, selected, outage)
+        mode_context = f"Unifilar de {len(diagram_net.bus)} barramentos · fluxo na rede de {len(scenario.bus)} barramentos"
+        if hour is not None:
+            mode_context += f" · {hour:02d}:00"
+        mode_context += " · "
+    else:
+        scenario, result = operating_point(net, scale, outage, solar, samples)
+        diagram_net = scenario
+        diagram_point = (scale, outage, solar)
+        mode_context = ""
     demand_mw = scheduled_demand_mw(scenario)
     base = None
-    context = f"Carga {demand_mw:.1f} MW · "
+    context = f"{mode_context}Carga {demand_mw:.1f} MW · "
     context += f"{equipment_label(net, outage)} fora de serviço" if outage else "Rede intacta"
     if solar:
         bus, mw = solar
         context += f" · Solar B{net.bus.at[bus, 'name']} · {mw:g} MW"
+    comparison = None
     if outage:
-        base = operating_point(net, scale, None, solar, samples)[1]
-        context += " · Δ face à rede intacta"
-    elif solar and mw != 0:
-        base = operating_point(net, scale, None, (bus, 0.0), samples)[1]
-        context += " · Δ face a 0 MW solares"
+        comparison = scale, solar, "à rede intacta"
+    elif solar and solar[1] != 0:
+        comparison = scale, (solar[0], 0.0), "a 0 MW solares"
     elif scale != 1:
-        base = operating_point(net, 1.0, None, solar, samples)[1]
-        context += " · Δ face a 100% de carga"
+        comparison = 1.0, solar, "a 100% de carga"
+    if comparison:
+        base_scale, base_solar, label = comparison
+        if connection_mode:
+            base_injection = base_solar[1] if base_solar else 0.0
+            base = dashboard_connection_point(hour, base_scale, base_injection, redispatch and base_injection > 0, None)[1]
+        else:
+            base = operating_point(net, base_scale, None, base_solar, samples)[1]
+        context += f" · Δ face {label}"
     if result.summary is None:
         context += f" · {STATUS_LABELS[result.status]}"
 
@@ -957,17 +1175,20 @@ def main():
     with screen, st.container(key="dashboard_workspace"):
         topology, inspector, analysis = st.columns([3, 1, 1], gap="small")
         with topology, st.container(key="dashboard_schematic"):
-            show_schematic(scenario, result, outage, context, (scale, outage, solar), has_results=has_results)
-            timeline = show_schematic_legend(scenario, result, outage, solar)
+            show_schematic(diagram_net, result, outage, context, diagram_point, has_results=has_results)
+            timeline = show_schematic_legend(diagram_net, result, outage, solar)
         with inspector, st.container(key="dashboard_inspector"):
             show_inspector(scenario, result, base, outage)
         with analysis, st.container(key="dashboard_analysis"):
             st.header("Análise", anchor="analise")
-            tabs = st.tabs(["Cálculos", "Cenário", "Solar"], key="analysis_tab", on_change="rerun")
+            tabs = st.tabs(["Cálculos", "Cenário", "Estudo de ligação" if connection_mode else "Solar"],
+                           key="analysis_tab", on_change="rerun")
             with next(tab for tab in tabs if tab.open):
                 show_analysis(st.session_state["analysis_tab"], scenario, result, base, outage, scale,
                               reference_demand_mw, demand_mw, compare_n1=compare_n1, solar=solar)
-                if tabs[2].open:
+                if tabs[2].open and connection_mode:
+                    show_connection_study(hour, scale, selected, outage, net)
+                elif tabs[2].open:
                     if sweep:
                         try:
                             screens = solar_study(sweep, scale, outage, solar[1])

@@ -1,6 +1,6 @@
 # GridScope
 
-GridScope runs AC power flow, N‑1 contingency analysis and solar connection screening on a **15-bus meshed section of PT_Tx_2020**, the anonymised Portuguese transmission test system published by INESC TEC through the ATTEST project. The section contains 13 lines and 15 transformers at 63, 220 and 400 kV. [Technical demo brief](docs/DEMO_BRIEF.md) · [ATTEST transmission dataset](https://doi.org/10.25747/gna2-mw65)
+GridScope runs AC power flow, N‑1 contingency analysis and solar connection screening on a **15-bus meshed section of PT_Tx_2020**. The B122 connection study checks generation dispatch and selected contingencies on the **full 304-bus network**, using the published snapshot and 24 hourly operating points. Both models come from the Portuguese transmission test system published by INESC TEC through ATTEST. [Technical demo brief](docs/DEMO_BRIEF.md) · [ATTEST transmission dataset](https://doi.org/10.25747/gna2-mw65)
 
 ## Install and run
 
@@ -28,17 +28,23 @@ Open `http://127.0.0.1:8501`. The dashboard opens with 600 MW of solar at B122, 
 
 With solar enabled, open **Varredura solar**, set the two comparison loads and branch, then click **Comparar 4 cenários**. Select a scenario in **Análise → Solar** and choose an injection point on the timeline above the diagram legend. You can also use the shortcuts for the last passing and first critical samples. Click a bus, branch or device to inspect it across points. The diagram shows flow arrows and bus voltages in p.u. by default.
 
+Click **Estudo de ligação** in the header to load the published B122 case into the dashboard. Adjust **Carga da rede (MW)** or select **24 horas ATTEST** and an hour to use its published demand. **Rede no unifilar** and **Cenário em B122** update the main diagram with the 304-bus solution for the displayed 15 buses. Click **Avaliar ligação** or **Avaliar 24 horas** to compare operating points and export the summary and contingency register from **Análise → Estudo de ligação**. The hourly run can take a few minutes.
+
 Run `python -m gridscope` for the terminal summary or add `--details` for the equipment and electrical result tables. Use `--load-scale 1.10` to study a 10% increase in fixed active and reactive load. Run `python -m pytest -q` to run the tests. Use the virtual environment’s interpreter or activate the environment first.
 
 ```bash
 python -m gridscope --n-1 --load-scale 1.0
 python -m gridscope --solar-bus 122 --solar-outage trafo 538 --solar-demand-scales 0.6 1.0
+python -m gridscope --connection-study snapshot
+python -m gridscope --connection-study hourly --csv attest-hourly.csv
 python -m gridscope --case portugal-14
 python -m gridscope --case portugal
 python -m gridscope --case ieee14 --details
 ```
 
 `--solar-bus` uses the displayed bus number. `--solar-outage` uses the branch type (`line` or `trafo`) and its displayed ID. In the demo, `trafo 538` is one of the three transformers between B83 and B122. The default is `--case portugal-tx`. The earlier cases are available as `--case portugal-14` for the 14-bus rural section, `--case portugal` for the full rural snapshot and `--case ieee14` for the IEEE benchmark.
+
+Use `--details` with `--connection-study` to print or export one row per scenario and contingency. The study compares 0, 600 and 475 MW at B122 across the intact network and five selected outages.
 
 ## Python API
 
@@ -72,6 +78,7 @@ The transmission demo retains the ATTEST bus numbers and uses the one-based MATP
 | `constraints.py` | Resolve limit provenance and assess voltage and thermal violations |
 | `power_flow.py` | Solve AC flow on a private network copy and verify power balance |
 | `studies.py` | Run contingencies and solar screens and build result tables |
+| `connection.py` | Apply the 24 ATTEST profiles and check the B122 request, dispatch and mitigation |
 | `__main__.py` | Display study results from the terminal |
 | `tests/` | Published IEEE benchmark, analytical cases, contingency and diagram checks |
 

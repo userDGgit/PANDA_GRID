@@ -10,7 +10,9 @@ import pandas as pd
 from pandapower.auxiliary import pandapowerNet
 from pandapower.pypower.idx_brch import F_BUS, T_BUS
 
-from .constraints import IllustrativeLimits, Violation, assess_limits, resolve_limits
+from .constraints import (
+    IllustrativeLimits, Violation, assess_dispatch_limits, assess_limits, resolve_dispatch_limits, resolve_limits,
+)
 from .network import NetworkTopology, check_topology
 
 BALANCE_TOLERANCE = 1e-5  # MW for active power and MVAr for reactive power.
@@ -121,10 +123,12 @@ def _branch_phasors(net):
 
 
 def run_power_flow(net: pandapowerNet, assumptions: IllustrativeLimits | None = None, *,
-                   capture_phasors: bool = False) -> PowerFlowResult:
+                   capture_phasors: bool = False, check_dispatch: bool = False) -> PowerFlowResult:
     """Solve the supported line and transformer network on a private copy."""
     topology = check_topology(net)
     limits = resolve_limits(net, assumptions)
+    if check_dispatch:
+        limits.update(resolve_dispatch_limits(net, limits["bus"].index))
     if not topology.reference_buses:
         return PowerFlowResult(FlowStatus.MISSING_REFERENCE, "No in-service AC reference bus.", topology, limits)
     if topology.unsupplied_buses:
@@ -137,7 +141,8 @@ def run_power_flow(net: pandapowerNet, assumptions: IllustrativeLimits | None = 
     try:
         pp.runpp(
             working, algorithm="nr", calculate_voltage_angles=True, init="dc", trafo_model="pi",
-            tolerance_mva=1e-8, max_iteration=30, enforce_p_lims=False, enforce_q_lims=False, voltage_depend_loads=False,
+            tolerance_mva=1e-8, max_iteration=30, enforce_p_lims=False, enforce_q_lims=check_dispatch,
+            voltage_depend_loads=False,
             distributed_slack=False, numba=False, lightsim2grid=False, check_connectivity=True,
         )
     except pp.LoadflowNotConverged as error:
@@ -157,6 +162,8 @@ def run_power_flow(net: pandapowerNet, assumptions: IllustrativeLimits | None = 
     for element, limit_table in limits.items():
         tables[element] = tables[element].join(limit_table)
     violations = assess_limits(working, tables)
+    if check_dispatch:
+        violations += assess_dispatch_limits(tables)
     phasors = _branch_phasors(working) if capture_phasors else {}
     return PowerFlowResult(FlowStatus.CONVERGED, "AC power flow converged.", topology, limits, summary, tables,
                            violations, phasors)

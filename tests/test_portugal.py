@@ -98,7 +98,11 @@ def test_transmission_parallel_transformers_can_open_individually():
             ports = [wires["trafo", index].x[endpoint] for index in indexes]
             assert len(set(ports)) == len(indexes)
             assert all(bus.x[0] <= port <= bus.x[-1] for port in ports)
-    assert {"B122", "G", "S", "C", "L", "600 MW"} <= {annotation.text for annotation in figure.layout.annotations}
+    generator_rows = scenario.gen.index[scenario.gen.in_service & scenario.gen.bus.eq(122)]
+    p, q = result.tables["gen"].loc[generator_rows, ["p_mw", "q_mvar"]].sum()
+    assert {"B122", "G", "S", "C", "L", "600.00 MW<br>0.00 MVAr", f"{p:z.2f} MW<br>{q:z.2f} MVAr"} <= {
+        annotation.text for annotation in figure.layout.annotations
+    }
     shunts = {tuple(trace.customdata[0]): trace.name for trace in figure.data
               if trace.name in ("capacitor", "reactor") and trace.mode == "markers"}
     assert shunts == {("bus", 50): "capacitor", ("bus", 85): "reactor", ("bus", 89): "reactor"}
@@ -155,7 +159,7 @@ def test_transmission_solar_request_screens_all_outages_and_exposes_low_demand_l
     assert assess_n1_point(low_demand) is N1Status.VIOLATION
     (issue,) = low_demand.violations
     assert (issue.element, issue.index, issue.constraint) == ("line", 282, "overload")
-    assert issue.value == pytest.approx(108.7474, abs=0.001)
+    assert issue.value == pytest.approx(108.7538, abs=0.001)
 
 
 def test_transmission_solar_default_screen_finds_both_thermal_thresholds():

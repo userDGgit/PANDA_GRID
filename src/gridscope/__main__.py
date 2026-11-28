@@ -1,15 +1,17 @@
-"""Run the Portuguese distribution or IEEE 14-bus case from a terminal."""
+"""Run GridScope power flow, contingencies and connection studies from a terminal."""
 
 import argparse
 from math import isfinite
+from pathlib import Path
 
 import pandapower as pp
 
+from .connection import connection_summary, run_connection_study
 from .network import inventory, load_case14, load_portugal, load_portugal_demo, load_portugal_transmission
 from .power_flow import run_power_flow
 from .studies import (
     PORTUGAL_DEMO_SOLAR_MAX_MW, PORTUGAL_DEMO_SOLAR_OUTAGE, PORTUGAL_SOLAR_MAX_MW, PORTUGAL_SOLAR_OUTAGE,
-    SOLAR_VOLTAGE_CAP_PU, TRANSMISSION_SOLAR_MAX_MW, TRANSMISSION_SOLAR_OUTAGE, branch_label, branch_outages,
+    TRANSMISSION_SOLAR_MAX_MW, TRANSMISSION_SOLAR_OUTAGE, branch_label, branch_outages,
     contingency_table, run_n_minus_one, run_solar_screen, solar_summary,
 )
 
@@ -34,6 +36,10 @@ def main() -> int:
     study = parser.add_mutually_exclusive_group()
     study.add_argument("--n-1", action="store_true", dest="n_minus_one", help="Evaluate every single line and transformer outage.")
     study.add_argument("--solar-bus", type=int, metavar="BUS", help="Screen solar injection at this bus number.")
+    study.add_argument("--connection-study", choices=("snapshot", "hourly"),
+                       help="Evaluate the B122 request and mitigation on the complete ATTEST transmission case.")
+    parser.add_argument("--csv", type=Path, metavar="PATH",
+                        help="Export the connection summary, or the per-contingency register with --details.")
     parser.add_argument("--solar-outage", nargs=2, metavar=("TYPE", "ID"), help="An outage of type line or trafo and its pandapower ID.")
     parser.add_argument("--solar-demand-scales", nargs=2, type=float, metavar=("LOW", "HIGH"), default=(0.6, 1.0))
     parser.add_argument("--solar-max-mw", type=float)
@@ -41,6 +47,18 @@ def main() -> int:
     args = parser.parse_args()
     if not isfinite(args.load_scale) or args.load_scale < 0:
         parser.error("--load-scale must be finite and non-negative")
+    if args.csv and not args.connection_study:
+        parser.error("--csv requires --connection-study")
+
+    if args.connection_study:
+        hours = range(24) if args.connection_study == "hourly" else None
+        register = run_connection_study(hours=hours)
+        table = register if args.details else connection_summary(register)
+        print("ATTEST PT_Tx_2020 | B122 | Intact and five selected branch outages")
+        print(table.to_string(index=False, na_rep="--", float_format=lambda value: f"{value:.3f}"))
+        if args.csv:
+            table.to_csv(args.csv, index=False)
+        return 0
 
     if args.case == "portugal-tx":
         net = load_portugal_transmission()
@@ -70,9 +88,9 @@ def main() -> int:
             screens = run_solar_screen(net, buses[0], tuple(args.solar_demand_scales), outage, max_mw, samples)
         except ValueError as error:
             parser.error(str(error))
-        print(f"{case_name} | Solar screen at B{args.solar_bus} | {branch_label(net, outage)} outage | Setpoint cap {SOLAR_VOLTAGE_CAP_PU:g} p.u.")
+        print(f"{case_name} | Solar screen at B{args.solar_bus} | {branch_label(net, outage)} outage | Published setpoints")
         print(solar_summary(net, screens).to_string(index=False, na_rep="--"))
-        print("The sweep tests available limits at sampled injections and stops at the first failed or unresolved sample.")
+        print("The sweep checks voltage, loading and limit coverage at sampled injections.")
         return 0
 
     net.load.scaling *= args.load_scale

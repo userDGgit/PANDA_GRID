@@ -7,7 +7,7 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from .studies import BRANCH_TERMINALS, SOLAR_VOLTAGE_CAP_PU, branch_label, limit_coverage
+from .studies import BRANCH_TERMINALS, branch_label, limit_coverage
 
 MODEL = "baidu/ernie-5.5-flash-preview:free"
 ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
@@ -151,7 +151,7 @@ def explanation_context(net, result, base, *, mode, scenario, demand_mw, outage=
     if solar is not None:
         bus, mw = solar
         solar_context = {"barramento": f"B{net.bus.at[bus, 'name']}", "p_mw": mw, "q_mvar": 0,
-                         "limite_ajustes_tensao_pu": SOLAR_VOLTAGE_CAP_PU, "balanco_local_mw": None}
+                         "balanco_local_mw": None}
         if bus in bus_values:
             local = {
                 kind: float(result.tables[kind].p_mw.reindex(net[kind].index[net[kind].bus == bus]).sum())

@@ -3,7 +3,10 @@ import pytest
 from gridscope.constraints import IllustrativeLimits
 from gridscope.network import load_case14
 from gridscope.power_flow import FlowStatus
-from gridscope.studies import contingency_table, limit_coverage, run_n_minus_one, run_solar_screen, solar_summary
+from gridscope.studies import (
+    N1Status, assess_n1_point, contingency_table, limit_coverage, operating_case, run_n_minus_one, run_solar_screen,
+    solar_summary,
+)
 
 
 def test_n_minus_one_preserves_case_and_distinguishes_islanding_and_new_violations():
@@ -31,8 +34,14 @@ def test_n_minus_one_preserves_case_and_distinguishes_islanding_and_new_violatio
 
 def test_solar_screen_stops_at_first_violation_and_keeps_original_case():
     net = load_case14()
+    net.gen.vm_pu = net.gen.vm_pu.clip(upper=1.04)
+    net.ext_grid.vm_pu = net.ext_grid.vm_pu.clip(upper=1.04)
     setpoints = net.gen.vm_pu.copy()
-    screens = run_solar_screen(net, 13, (0.6, 1.0), ("trafo", 2), max_mw=120, samples=4)
+    permissive_ratings = IllustrativeLimits(
+        line_ka=dict.fromkeys(net.line.index, 100), trafo_mva=dict.fromkeys(net.trafo.index, 10_000),
+    )
+    screens = run_solar_screen(net, 13, (0.6, 1.0), ("trafo", 2), max_mw=120, samples=4,
+                               assumptions=permissive_ratings)
     assert len(screens) == 4
     assert net.gen.vm_pu.equals(setpoints)
     assert net.sgen.empty and net.trafo.in_service.all()
@@ -43,7 +52,23 @@ def test_solar_screen_stops_at_first_violation_and_keeps_original_case():
     assert max(point.mw for screen in screens for point in screen.points) == 80
     for screen in screens:
         total = 4 if screen.outage else 5
-        assert all(limit_coverage(point.result, "trafo") == (0, total) for point in screen.points)
+        assert all(limit_coverage(point.result, "trafo") == (total, total) for point in screen.points)
+
+
+def test_solar_screen_keeps_setpoints_and_requires_limit_coverage():
+    net = load_case14()
+    net.gen.vm_pu = 1.04
+    net.ext_grid.vm_pu = 1.05
+    scenario = operating_case(net, solar=(13, 100))
+    assert scenario.gen.vm_pu.equals(net.gen.vm_pu)
+    assert scenario.ext_grid.vm_pu.equals(net.ext_grid.vm_pu)
+    screens = run_solar_screen(net, 13, (0.6, 1.0), ("trafo", 2), max_mw=120, samples=4)
+    point, = screens[0].points
+    assert point.result.status is FlowStatus.CONVERGED
+    assert not point.result.violations
+    assert not point.passes
+    assert assess_n1_point(point.result) is N1Status.UNVERIFIED
+    assert solar_summary(net, screens).iloc[0]["Constraint or outcome"] == "Incomplete limit coverage"
 
 
 def test_solar_screen_reports_zero_injection_island_as_unresolved():

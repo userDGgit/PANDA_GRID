@@ -10,13 +10,12 @@ import pandapower as pp
 import pandas as pd
 from pandapower.auxiliary import pandapowerNet
 
-from .constraints import IllustrativeLimits, Violation
-from .network import PORTUGAL_TRANSMISSION_CASE
+from .constraints import GENERATION_ELEMENTS, IllustrativeLimits, Violation
+from .network import PORTUGAL_TRANSMISSION_CASE, PORTUGAL_TRANSMISSION_FULL_CASE
 from .power_flow import FlowStatus, PowerFlowResult, run_power_flow
 
 BRANCH_TERMINALS = {"line": ("from_bus", "to_bus"), "trafo": ("hv_bus", "lv_bus")}
 BRANCH_NAMES = {"line": "Line", "trafo": "Transformer"}
-SOLAR_VOLTAGE_CAP_PU = 1.04
 SOLAR_GENERATOR_TYPE = "PV"
 PORTUGAL_SOLAR_OUTAGE = ("line", 79)  # B29–B82 in the published snapshot.
 PORTUGAL_SOLAR_MAX_MW = 18.0
@@ -47,7 +46,7 @@ class SolarPoint:
 
     @property
     def passes(self) -> bool:
-        return self.result.summary is not None and not self.result.violations
+        return assess_n1_point(self.result) is N1Status.PASSED
 
 
 @dataclass(frozen=True)
@@ -65,12 +64,17 @@ def branch_connection(net: pandapowerNet, branch: Branch) -> str:
     kind, index = branch
     first, second = BRANCH_TERMINALS[kind]
     row = net[kind].loc[index]
-    suffix = f" · #{index}" if net.name == PORTUGAL_TRANSMISSION_CASE else ""
+    suffix = f" · #{index}" if net.name in (PORTUGAL_TRANSMISSION_CASE, PORTUGAL_TRANSMISSION_FULL_CASE) else ""
     return f"{net.bus.at[row[first], 'name']}–{net.bus.at[row[second], 'name']}{suffix}"
 
 
 def branch_label(net: pandapowerNet, branch: Branch) -> str:
     return f"{BRANCH_NAMES[branch[0]]} {branch_connection(net, branch)}"
+
+
+def scheduled_demand_mw(net: pandapowerNet) -> float:
+    active = net.load.loc[net.load.in_service]
+    return (active.p_mw * active.scaling).sum()
 
 
 def operating_case(
@@ -85,10 +89,9 @@ def operating_case(
         kind, index = outage
         scenario[kind].at[index, "in_service"] = False
     if solar is not None:
-        for element in ("gen", "ext_grid"):
-            scenario[element].vm_pu = scenario[element].vm_pu.clip(upper=SOLAR_VOLTAGE_CAP_PU)
         bus, mw = solar
-        pp.create_sgen(scenario, bus, p_mw=mw, q_mvar=0.0, name="Study solar injection", type=SOLAR_GENERATOR_TYPE)
+        pp.create_sgen(scenario, bus, p_mw=mw, q_mvar=0.0, name="Study solar injection", type=SOLAR_GENERATOR_TYPE,
+                       min_p_mw=0.0, max_p_mw=mw, min_q_mvar=0.0, max_q_mvar=0.0, limit_source="illustrative")
     return scenario
 
 
@@ -122,8 +125,14 @@ def unsupplied_buses(net: pandapowerNet, result: PowerFlowResult) -> str:
 
 
 def violation_text(net: pandapowerNet, violation: Violation) -> str:
-    key = (violation.element, violation.index)
-    label = f"B{net.bus.at[violation.index, 'name']}" if violation.element == "bus" else branch_label(net, key)
+    element, index = violation.element, violation.index
+    if element == "bus":
+        label = f"B{net.bus.at[index, 'name']}"
+    elif element in GENERATION_ELEMENTS:
+        bus = net[element].at[index, "bus"]
+        label = f"{'Reference' if element == 'ext_grid' else 'Generator'} #{index} at B{net.bus.at[bus, 'name']}"
+    else:
+        label = branch_label(net, (element, index))
     return f"{label} {violation.constraint}: {violation.value:.5g} / {violation.limit:g} {violation.unit} ({violation.source})"
 
 
@@ -189,7 +198,7 @@ def run_solar_screen(
             generator = scenario.sgen.index[-1]
             points = []
             for mw in np.linspace(0.0, max_mw, samples):
-                scenario.sgen.at[generator, "p_mw"] = mw
+                scenario.sgen.loc[generator, ["p_mw", "max_p_mw"]] = mw
                 point = SolarPoint(float(mw), run_power_flow(scenario, assumptions, capture_phasors=capture_phasors))
                 points.append(point)
                 if not point.passes:
@@ -209,7 +218,8 @@ def solar_summary(net: pandapowerNet, screens: tuple[SolarScreen, ...]) -> pd.Da
             first_stop = last.mw
             detail = " | ".join(violation_text(net, item) for item in last.result.violations)
             if not detail:
-                detail = f"{last.result.status.value}: {unsupplied_buses(net, last.result) or last.result.message}"
+                detail = ("Incomplete limit coverage" if last.result.summary is not None else
+                          f"{last.result.status.value}: {unsupplied_buses(net, last.result) or last.result.message}")
         rows.append({
             "Demand": f"{screen.demand_scale:g} × base",
             "Network": branch_label(net, screen.outage) if screen.outage else "Intact",

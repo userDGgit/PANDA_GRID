@@ -5,7 +5,7 @@ from math import hypot, sqrt
 import pandas as pd
 import streamlit as st
 
-from .constraints import LOADING_TOLERANCE_PERCENT, VOLTAGE_TOLERANCE_PU
+from .constraints import GENERATION_ELEMENTS, LOADING_TOLERANCE_PERCENT, VOLTAGE_TOLERANCE_PU
 from .power_flow import BALANCE_TOLERANCE, POWER_COLUMNS
 from .studies import BRANCH_TERMINALS, SOLAR_GENERATOR_TYPE, assess_n1_point, limit_coverage
 
@@ -204,8 +204,11 @@ def show_scenario_calculations(net, result, base, scale, reference_demand, deman
 
     with st.expander("Violações e cobertura"):
         counts = [sum(issue.element == kind for issue in result.violations) for kind in ("bus", "line", "trafo")]
-        _equation("Violações", "barramentos + linhas + transformadores",
-                  f"{counts[0]} + {counts[1]} + {counts[2]} = {sum(counts)}",
+        categories = "barramentos + linhas + transformadores"
+        if "ext_grid" in result.limits:
+            categories += " + geração"
+            counts.append(sum(issue.element in GENERATION_ELEMENTS for issue in result.violations))
+        _equation("Violações", categories, " + ".join(map(str, counts)) + f" = {sum(counts)}",
                   note=f"Tolerâncias de {VOLTAGE_TOLERANCE_PU:g} p.u. na tensão e "
                        f"{LOADING_TOLERANCE_PERCENT:g} pontos percentuais no carregamento.")
         for kind, label in (("bus", "Barramentos"), ("line", "Linhas"), ("trafo", "Transformadores")):

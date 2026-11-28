@@ -1,17 +1,18 @@
 """Interactive single-line diagrams for the packaged networks."""
 
 from collections import defaultdict
-from math import atan2, ceil, cos, degrees, hypot, pi, sin, tau
+from math import atan2, ceil, cos, degrees, hypot, isfinite, pi, sin, tau
 
 import plotly.graph_objects as go
 from pandapower.auxiliary import pandapowerNet
 
 from .network import PORTUGAL_DEMO_CASE, PORTUGAL_TRANSMISSION_CASE
-from .power_flow import PowerFlowResult
+from .power_flow import POWER_COLUMNS, PowerFlowResult
 from .studies import BRANCH_TERMINALS, SOLAR_GENERATOR_TYPE, Branch, branch_connection
 
 BACKGROUND = "#0B1423"
 LINE = "#9FB8CB"
+LINE_LOADING = "#69C4F7"
 TRANSFORMER = "#F1BB86"
 GENERATOR = "#8FDFC9"
 LOAD = "#CDDCEB"
@@ -25,9 +26,9 @@ BAR_HALF = 0.42
 ENGLISH_LABELS = {
     "Linha": "Line", "Transformador": "Transformer", "Barramento": "Bus",
     "Fora de serviço na contingência": "Open in this contingency",
-    "Sem alimentação": "Without a reference",
+    "Sem referência": "Without a reference",
     "P nos terminais": "Terminal active power", "I máxima": "Peak current",
-    "Sobrecarga": "Overload", "Referência": "Reference", "Gerador PV": "PV generator",
+    "Carregamento": "Loading", "Sobrecarga": "Overload", "Referência": "Reference", "Gerador PV": "PV generator",
     "Ajuste de tensão": "Voltage setpoint", "Geração fixa (PQ)": "Fixed PQ generation",
     "programados": "scheduled", "Carga": "Load", "Condensador shunt": "Shunt capacitor",
     "Reator shunt": "Shunt reactor", "Impedância shunt": "Shunt impedance",
@@ -174,7 +175,7 @@ def _transmission_layout(viewport, margin):
     xs, ys = zip(*TRANSMISSION_POSITIONS.values(), strict=True)
     left, bottom = min(xs), min(ys)
     width, height = max(xs) - left, max(ys) - bottom
-    x_padding, bottom_padding, top_padding = 2, 2.65, 2.3
+    x_padding, bottom_padding, top_padding = 2, 3.35, 2.3
     spread_x = spread_y = 1
     if viewport:
         plot_width = viewport[0] - margin["l"] - margin["r"]
@@ -190,16 +191,29 @@ def _transmission_layout(viewport, margin):
             [bottom - bottom_padding, bottom + height * spread_y + top_padding])
 
 
-def _draw_violation_badge(annotations, x, y, label, *, yshift=0):
+def _draw_violation_badge(annotations, x, y, label, *, xshift=0, yshift=0):
     annotations.append(dict(
-        name="limit-violation", x=x, y=y, text=label, yshift=yshift, showarrow=False, captureevents=False,
+        name="limit-violation", x=x, y=y, text=label, xshift=xshift, yshift=yshift, showarrow=False, captureevents=False,
         bgcolor="#38232D", bordercolor=VIOLATION, borderwidth=1, borderpad=1,
         font=dict(size=10, color=VIOLATION, weight=700),
     ))
 
 
-def _draw_branch(traces, annotations, first, second, key, hover, powers, show_flow, opened, state_color, flow_scale, arrow_size,
-                 offset=0, *, overload=None, badge_position=0.5):
+def _draw_line_loading(shapes, x, y, loading, color):
+    radius = 8
+    anchor = dict(xref="x", yref="y", xsizemode="pixel", ysizemode="pixel", xanchor=x, yanchor=y)
+    shapes.append(dict(type="circle", x0=-radius, y0=-radius, x1=radius, y1=radius, **anchor,
+                       fillcolor=color if loading >= 100 else BACKGROUND, line=dict(color=color, width=1)))
+    if 0 < loading < 100:
+        sweep = tau * loading / 100
+        steps = ceil(32 * loading / 100)
+        arc = " ".join(f"L {radius * sin(sweep * i / steps):.3f},{radius * cos(sweep * i / steps):.3f}"
+                       for i in range(steps + 1))
+        shapes.append(dict(type="path", path=f"M 0,0 {arc} Z", **anchor, fillcolor=color, line=dict(width=0)))
+
+
+def _draw_branch(traces, annotations, shapes, first, second, key, hover, powers, show_flow, opened,
+                 state_color, flow_scale, arrow_size, offset=0, *, loading=None, overload=None, badge_position=0.5):
     kind, _ = key
     transformer = kind == "trafo"
     color = state_color or (TRANSFORMER if transformer else LINE)
@@ -221,12 +235,18 @@ def _draw_branch(traces, annotations, first, second, key, hover, powers, show_fl
 
     if overload:
         label = f"{overload.value:.1f}%" if round(overload.value, 1) > overload.limit else f"&gt;{overload.limit:g}%"
+        horizontal = abs(dx) > abs(dy)
         _draw_violation_badge(annotations, *point(badge_position), label,
-                              yshift=13 if abs(dx) > abs(dy) else 0)
+                              xshift=29 if loading is not None and not horizontal else 0,
+                              yshift=(17 if loading is not None else 13) if horizontal else 0)
 
     # Transparent hit targets along the wire make the full branch easy to select.
     samples = ceil(length / 0.22)
-    fractions = sorted({step / samples for step in range(samples + 1)} | {bend, 1 - bend})
+    fractions = {step / samples for step in range(samples + 1)} | {bend, 1 - bend}
+    if loading is not None:
+        fractions.add(0.5)
+        _draw_line_loading(shapes, *point(0.5), loading, VIOLATION if overload else LINE_LOADING)
+    fractions = sorted(fractions)
     points = [point(t) for t in fractions]
     if transformer:
         half_symbol = min(0.55, 0.25 * length)
@@ -239,8 +259,12 @@ def _draw_branch(traces, annotations, first, second, key, hover, powers, show_fl
     traces.append(dict(
         x=xs, y=ys, mode="lines+markers", customdata=[key] * len(xs),
         line=dict(color=color, width=width, dash=dash),
-        marker=dict(size=14, color="rgba(0,0,0,0)"), hovertemplate=hover, showlegend=False,
+        marker=dict(size=18 if loading is not None else 14, color="rgba(0,0,0,0)"),
+        hovertemplate=hover, showlegend=False,
     ))
+    if loading is not None:
+        traces[-1].update(selected=dict(marker=dict(color=SELECTED, size=21, opacity=1)),
+                          unselected=dict(marker=dict(opacity=1)))
     if transformer:
         radius = 0.61 * half_symbol
         separation = 0.39 * half_gap
@@ -271,7 +295,8 @@ def _draw_branch(traces, annotations, first, second, key, hover, powers, show_fl
         ))
 
 
-def _draw_device(traces, annotations, start, end, key, label, symbol, color, hover, *, label_side=1):
+def _draw_device(traces, annotations, start, end, key, label, symbol, color, hover, *, label_side=1, power=None,
+                 power_shift=0):
     x, y = end
     paths = DEVICE_PATHS.get(symbol)
     lead = 0.38 if symbol == "inverter" else 0.30 if paths else 0
@@ -295,7 +320,7 @@ def _draw_device(traces, annotations, start, end, key, label, symbol, color, hov
     traces.append(dict(
         x=[x], y=[y], mode="markers", name=symbol, customdata=[key], marker=marker,
         selected=dict(marker=dict(size=marker["size"], opacity=1)), unselected=dict(marker=dict(opacity=1)),
-        hovertemplate=hover, showlegend=False,
+        hovertemplate=hover + (f"<br>{power}" if power else "") + "<extra></extra>", showlegend=False,
     ))
     if label:
         # The symbol stays clickable while its letter is drawn on the annotation layer.
@@ -305,6 +330,19 @@ def _draw_device(traces, annotations, start, end, key, label, symbol, color, hov
             xanchor=("left" if label_side > 0 else "right") if paths else "center",
             font=dict(size=10, color=color, weight=600), showarrow=False, captureevents=False,
         ))
+    if power:
+        inverter = symbol == "inverter"
+        side = "left" if label_side > 0 else "right"
+        annotations.append(dict(
+            name="device-power", x=x, y=y, text=power,
+            xshift=0 if inverter else (-7 if power_shift else 12) * label_side, yshift=power_shift,
+            xanchor="center" if inverter else side, align=side,
+            font=dict(size=10, color=color), showarrow=False, captureevents=False,
+        ))
+
+
+def _bus_powers(solved, devices):
+    return solved[POWER_COLUMNS].groupby(devices.bus).sum()
 
 
 def network_diagram(
@@ -316,7 +354,7 @@ def network_diagram(
     def text(label):
         return labels.get(label, label)
 
-    traces, annotations = [], []
+    traces, annotations, shapes = [], [], []
     tables = result.tables if result and result.summary is not None else {}
     names = net.bus.name.astype(int)
     ieee = net.name == "case14"
@@ -383,23 +421,29 @@ def network_diagram(
                 offset = 0
             hover = f"<b>{text(label)} {branch_connection(net, key)}</b>"
             powers = None
+            loading = None
             if opened:
                 hover += f"<br>{text('Fora de serviço na contingência')}"
             elif isolated:
-                hover += f"<br>{text('Sem alimentação')}"
+                hover += f"<br>{text('Sem referência')}"
             elif kind in tables and index in tables[kind].index:
                 solved = tables[kind].loc[index]
                 powers = tuple(float(solved[column]) for column in p_columns)
                 current = max(solved[column] for column in i_columns)
+                percent = solved.loading_percent
+                if kind == "line" and isfinite(percent):
+                    loading = percent
                 hover += (f"<br>{text('P nos terminais')}: {powers[0]:z.4f} / {powers[1]:z.4f} MW"
                           f"<br>{text('I máxima')}: {current:.4f} kA")
                 if overload:
                     hover += (f"<br><b>{text('Sobrecarga')}</b>: {overload.value:.5f}%"
                               f" ({text('Limite')}: {overload.limit:g}%)")
+                elif loading is not None:
+                    hover += f"<br>{text('Carregamento')}: {loading:.2f}%"
             state_color = UNSUPPLIED if isolated else VIOLATION if overload else None
-            _draw_branch(traces, annotations, (x0 + ports[0], y0), (x1 + ports[1], y1), key,
+            _draw_branch(traces, annotations, shapes, (x0 + ports[0], y0), (x1 + ports[1], y1), key,
                          hover + "<extra></extra>", powers, show_flow, opened, state_color, flow_scale, arrow_size,
-                         offset, overload=overload, badge_position=badge_positions.get(key, 0.5))
+                         offset, loading=loading, overload=overload, badge_position=badge_positions.get(key, 0.5))
 
     active_load = net.load.loc[net.load.in_service]
     demand = (active_load.p_mw * active_load.scaling).groupby(active_load.bus).sum()
@@ -411,6 +455,21 @@ def network_diagram(
     injection = (solar.p_mw * solar.scaling).groupby(solar.bus).sum()
     scheduled = fixed_generation.loc[~fixed_generation.type.eq(SOLAR_GENERATOR_TYPE)]
     fixed_mw = (scheduled.p_mw * scheduled.scaling).groupby(scheduled.bus).sum()
+    if tables:
+        generation_power = (_bus_powers(tables["ext_grid"], net.ext_grid)
+                            .add(_bus_powers(tables["gen"], net.gen), fill_value=0)
+                            .add(_bus_powers(tables["sgen"], scheduled), fill_value=0))
+        load_power = _bus_powers(tables["load"], active_load)
+        solar_power = _bus_powers(tables["sgen"], solar)
+    else:
+        generation_power = load_power = solar_power = None
+
+    def power_label(powers, bus):
+        if powers is not None and bus in powers.index:
+            scale, prefix = (1, "M") if ieee or transmission else (1000, "k")
+            p, q = powers.loc[bus]
+            return f"{scale * p:z.2f} {prefix}W<br>{scale * q:z.2f} {prefix}VAr"
+
     for index, number in names.items():
         x, y = positions[number]
         key = ("bus", index)
@@ -424,11 +483,17 @@ def network_diagram(
             if transmission:
                 port = x + {119: 1.65, 122: -1.8, 131: -1.8}.get(number, -min(1.45, bar_half))
                 end = (port, y + 1.05)
+            edge = transmission and number in (119, 131, 239, 240)
+            generator_left = number == 119 if edge else end[0] < x
             _draw_device(traces, annotations, (port, y), end, key, label, "circle", GENERATOR,
-                         f"{text(description)} · B{number}<br>{text('Ajuste de tensão')}: {setpoint:.3f} p.u.<extra></extra>")
+                         f"{text(description)} · B{number}<br>{text('Ajuste de tensão')}: {setpoint:.3f} p.u.",
+                         label_side=-1 if generator_left else 1,
+                         power=power_label(generation_power, index),
+                         power_shift=28 if edge else 20 if ieee and number == 6 else 0)
         elif index in fixed_mw:
             _draw_device(traces, annotations, (x - bar_half, y), (x - 0.92, y + 0.47), key, "G", "circle", GENERATOR,
-                         f"{text('Geração fixa (PQ)')} · B{number}<br>{fixed_mw[index]:g} MW {text('programados')}<extra></extra>")
+                         f"{text('Geração fixa (PQ)')} · B{number}<br>{fixed_mw[index]:g} MW {text('programados')}",
+                         label_side=-1, power=power_label(generation_power, index))
         if index in demand:
             port = x - 0.29 if ieee and number == 3 else x + 0.23
             end = (port, y - 0.76) if ieee else (x + 0.90, y - 0.50)
@@ -439,8 +504,12 @@ def network_diagram(
                 port = x + {119: 1.4, 122: 1.85, 131: 1.55}.get(number, 0.25)
                 end = (port, y - 1.0)
             magnitude = f"{demand[index]:.2f} MW" if ieee or transmission else f"{1000 * demand[index]:.2f} kW"
+            edge = transmission and number in (119, 131)
+            load_left = end[0] < x or transmission and number == 119 or ieee and number == 9
             _draw_device(traces, annotations, (port, y), end, key, "", "triangle-down", LOAD,
-                         f"{text('Carga')} · {text('Barramento')} {number}<br>{magnitude} {text('programados')}<extra></extra>")
+                         f"{text('Carga')} · {text('Barramento')} {number}<br>{magnitude} {text('programados')}",
+                         label_side=-1 if load_left else 1, power=power_label(load_power, index),
+                         power_shift=-28 if edge else -20 if ieee and number == 9 else 0)
         if index in shunts:
             end = (x + 1.52, y - 0.71) if ieee else (x + 1.18, y - 0.68)
             port = x + bar_half if end[0] > x else x - bar_half
@@ -455,7 +524,7 @@ def network_diagram(
             else:
                 label, symbol, description = "Z", "impedance", "Impedância shunt"
             _draw_device(traces, annotations, (port, y), end, key, label, symbol, SHUNT,
-                         f"{text(description)} · B{number}<br>{text('Potência reativa nominal')}: {abs(q):g} MVAr<extra></extra>",
+                         f"{text(description)} · B{number}<br>{text('Potência reativa nominal')}: {abs(q):g} MVAr",
                          label_side=-1 if transmission and port < x else 1)
         if index in injection:
             mw = injection[index]
@@ -465,12 +534,14 @@ def network_diagram(
                 dx, dy = TRANSMISSION_SOLAR_PORTS[number]
                 port, end = x + dx, (x + dx, y + dy)
             _draw_device(traces, annotations, (port, y), end, key, "S", "inverter", SOLAR,
-                         f"Solar · B{number}<br>{mw:g} MW {text('programados')}<extra></extra>",
-                         label_side=-1 if transmission and port < x else 1)
-            label_shift = 28 if transmission and number == 122 else 15
-            annotations.append(dict(x=end[0], y=end[1], yshift=label_shift if end[1] > y else -label_shift,
-                                    text=f"{mw:g} MW", showarrow=False,
-                                    font=dict(size=11, color=SOLAR), captureevents=False))
+                         f"Solar · B{number}<br>{mw:g} MW {text('programados')}",
+                         label_side=-1 if transmission and port < x else 1,
+                         power=power_label(solar_power, index),
+                         power_shift=(30 if ieee else 22) * (1 if end[1] > y else -1))
+            if not tables:
+                annotations.append(dict(x=end[0], y=end[1], yshift=15 if end[1] > y else -15,
+                                        text=f"{mw:g} MW", showarrow=False,
+                                        font=dict(size=11, color=SOLAR), captureevents=False))
 
         nominal = net.bus.at[index, "vn_kv"]
         color = nominal_voltage_color(nominal)
@@ -491,7 +562,7 @@ def network_diagram(
         if index in demand:
             hover += f"<br>{text('Carga programada')}: {demand[index]:.4f} MW"
         if index in unsupplied:
-            hover += f"<br>{text('Sem alimentação')}"
+            hover += f"<br>{text('Sem referência')}"
 
         bus_points = (-1, -0.5, 0, 0.5, 1) if transmission else (-1, 0, 1)
         traces.append(dict(
@@ -536,7 +607,7 @@ def network_diagram(
     # Validate the traces and annotations together to avoid rebuilding the layout for each label.
     return go.Figure(data=traces, layout=dict(
         height=540, margin=margin,
-        annotations=annotations,
+        annotations=annotations, shapes=shapes,
         paper_bgcolor=BACKGROUND, plot_bgcolor=BACKGROUND, font=dict(color="#E7F0FA", size=13),
         xaxis=dict(visible=False, range=x_range, constrain="domain"),
         yaxis=dict(visible=False, range=y_range, scaleanchor="x", constrain="domain"),
