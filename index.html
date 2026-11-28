@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="pt-PT">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Relatório da ligação solar em B122 | GridScope</title>
+<style>
+:root { color-scheme: light; font-family: system-ui, sans-serif; color: #182630; background: #f4f7f8; }
+body { margin: 0; }
+main { max-width: 67rem; margin: auto; background: #fff; padding: clamp(1.15rem, 5vw, 4rem); }
+header { margin-bottom: 2.5rem; }
+header p { margin: 0 0 .75rem; color: #344c5c; font-weight: 650; }
+h1 { margin: 0 0 1.3rem; font-size: clamp(2rem, 5.6vw, 3.45rem); line-height: 1.08; letter-spacing: -.035em; max-width: 19ch; }
+h2 { font-size: clamp(1.45rem, 3vw, 2rem); margin: 2.3rem 0 .75rem; line-height: 1.2; }
+h3 { margin: 1.45rem 0 .65rem; font-size: 1.24rem; line-height: 1.25; }
+p, li { line-height: 1.57; }
+li + li { margin-top: .4rem; }
+a { color: #075481; text-underline-offset: .15em; }
+a:focus-visible { outline: 3px solid #146e9c; outline-offset: 3px; }
+.download { display: inline-block; border-radius: .35rem; padding: .64rem 1rem; color: #fff; background: #084b72; text-decoration: none; font-weight: 680; }
+.download:hover { background: #063954; }
+.table { overflow-x: auto; margin: 1.1rem 0; }
+table { width: 100%; min-width: 34rem; border-collapse: collapse; font-size: .94rem; line-height: 1.45; }
+th, td { border: 1px solid #d9e2e8; padding: .6rem .72rem; }
+th { background: #e8f1f5; text-align: left; }
+td[align="right"], th[align="right"] { text-align: right; white-space: nowrap; }
+img { display: block; max-width: 100%; height: auto; margin: 1.4rem auto; }
+pre { overflow: auto; padding: .9rem; background: #edf2f4; border-radius: .35rem; line-height: 1.45; }
+code { font-size: .91em; overflow-wrap: anywhere; }
+pre code { overflow-wrap: normal; }
+</style>
+</head>
+<body>
+<main>
+<header>
+<p>Demo GridScope</p>
+<h1>Relatório da ligação solar em B122</h1>
+<a class="download" href="RELATORIO_DEMO.docx" download>Descarregar Word</a>
+</header>
+<h2>Resumo executivo</h2>
+<p>O GridScope demonstra como a carga, a injeção solar, o despacho e a abertura de ramos afetam as tensões e o carregamento numa rede de transporte. O recorte de 15 barramentos permite explorar o unifilar e os cálculos. O estudo de ligação usa os 304 barramentos do modelo de teste ATTEST e compara a rede intacta com cinco saídas selecionadas.</p>
+<p>No caso publicado, com limites de inverno, 600 MW com redespacho ficam dentro dos limites na rede intacta. As três saídas dos transformadores entre B83 e B122 provocam sobrecargas. A redução para 475 MW passa nas seis topologias testadas nesse caso. Na série horária de inverno, a mesma redução deixa sobrecargas em <strong>7 das 24 horas</strong>, entre as 00:00 e as 06:00. A capacidade de ligação admissível ao longo do ano permanece por determinar.</p>
+<h2>1. Dados e modos de trabalho</h2>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Modo</th>
+<th>Rede e condições</th>
+<th>Verificações</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Modelação</td>
+<td>Recorte de 15 barramentos, 13 linhas e 15 transformadores, com tensões nominais de 63, 220 e 400 kV. Limites térmicos de verão.</td>
+<td>Fluxo AC, tensão, carregamento, 28 saídas individuais de ramos e varredura de geração solar.</td>
+</tr>
+<tr>
+<td>Ligação em B122</td>
+<td>Rede de 304 barramentos, 352 linhas e 205 transformadores. Caso publicado ou um conjunto de 24 pontos horários. Limites de inverno por defeito.</td>
+<td>Fluxo AC, tensão, carregamento e limites P/Q de geração. Rede intacta, três saídas de transformador e duas saídas de linha.</td>
+</tr>
+<tr>
+<td>Referências em linha de comandos</td>
+<td>IEEE 14 barramentos, recorte rural português de 14 barramentos e rede rural portuguesa de 103 barramentos.</td>
+<td>Exemplos de validação e comparação de topologias e fluxos.</td>
+</tr>
+</tbody></table></div>
+<p>O caso <code>PT_Tx_2020</code> é um modelo anonimizado preparado pelo INESC TEC no projeto ATTEST com informação pública e parâmetros estimados. O ficheiro MATPOWER contém o caso de ponta de inverno de 2019. O ficheiro Excel contém 24 pontos horários de carga P/Q, estado e despacho dos geradores, referências de tensão e relações dos transformadores para esse dia. O importador preserva os identificadores dos barramentos e usa a posição original, a partir de 1, para os identificadores de ramos e grupos geradores. O arquivo original tem o MD5 <code>98eed6ec0b39eb77915be4e08403ac4e</code> e licença CC BY 4.0. <a href="https://doi.org/10.25747/gna2-mw65">Dados de transporte ATTEST</a> · <a href="https://github.com/userDGgit/PANDA_GRID/blob/main/docs/ENGINEERING_METHODOLOGY.md">Metodologia de importação</a></p>
+<p><img src="topologia.png" alt="B239 e B240 ligam-se a B100 pelas linhas 282 e 283. B100 liga-se a B83 pela linha 233. B83 liga-se a B122 pelos transformadores 538, 539 e 540, cada um de 170 MVA."></p>
+<p>O diagrama acima representa os ramos relevantes do roteiro. O estudo conserva todos os restantes ramos do caso completo.</p>
+<h2>2. Método elétrico e critérios</h2>
+<ol>
+<li><strong>Ponto de operação.</strong> A carga usa potência ativa e reativa constante. O fator de carga multiplica ambas, mantendo a proporção de base. O solar injeta P em B122 com Q igual a zero. Nos pontos horários, a rede carrega a procura, o despacho e o estado das unidades, os ajustes de tensão e as relações dos transformadores do ficheiro de origem.</li>
+<li><strong>Fluxo AC.</strong> O pandapower resolve a rede trifásica equilibrada por Newton–Raphson usando inicialização DC, ângulos de tensão e transformadores com equivalente π. A equação nos barramentos é <math aria-label="S índice i igual a V índice i vezes o conjugado de Y V índice i"><msub><mi>S</mi><mi>i</mi></msub><mo>=</mo><msub><mi>V</mi><mi>i</mi></msub><mover accent="true"><msub><mrow><mo>(</mo><mi>Y</mi><mi>V</mi><mo>)</mo></mrow><mi>i</mi></msub><mo>¯</mo></mover></math>. B239 é a referência da rede intacta. A referência fixa a magnitude e o ângulo de tensão e absorve o resíduo de potência. Nos barramentos PV, os geradores em serviço regulam a tensão até aos limites reativos aplicáveis no estudo completo. Nos PQ, especificam-se P e Q.</li>
+<li><strong>Validação numérica.</strong> A aplicação verifica a conectividade antes do cálculo e publica resultados elétricos quando o fluxo converge, os valores são finitos e os resíduos globais são inferiores ou iguais a <code>1e-5</code> MW e MVAr. A classificação dentro dos limites requer cobertura completa dos limites verificados e ausência de violações. Um barramento sem referência identifica uma limitação do modelo de fluxo para essa topologia.</li>
+<li><strong>Tensão e corrente.</strong> Os limites de tensão ATTEST são de 0,95 a 1,05 p.u. Nas linhas, o carregamento compara a maior corrente de terminal com a corrente nominal derivada da classificação publicada. Nos transformadores, compara as correntes de ambos os enrolamentos com os limites nas respetivas tensões nominais. As opções inverno, primavera e verão correspondem a <code>RateC</code>, <code>RateB</code> e <code>RateA</code>. O cenário conserva a impedância elétrica do ramo quando se muda de estação.</li>
+<li><strong>Geração.</strong> O estudo completo compara P e Q calculados de cada unidade em serviço com os limites publicados. O redespacho preventivo reduz o P das centrais a carvão e gás em proporção à margem acima do seu mínimo e até essa margem. Para 600 MW e 475 MW, o ajustamento preventivo procura compensar a injeção selecionada. A redução de 125 MW refere-se à diferença entre os dois cenários de injeção.</li>
+</ol>
+<h3>Aberturas #282 e #283</h3>
+<p>As linhas ligam B100 a dois barramentos de geração com uma única ligação em serviço. Para a #282, desliga-se B239 e a unidade #255. Para a #283, desliga-se B240 e a unidade #256. O código verifica primeiro se o barramento ficou isolado e se não tem cargas, shunts ou geração PQ em serviço. Esse controlo mantém por verificar outras ilhas que exijam um modelo próprio.</p>
+<p>O estudo mede a potência da unidade no fluxo AC imediatamente anterior à saída. O programa ajusta as unidades de carvão, gás e hídrica de albufeira em serviço em proporção às margens disponíveis, dentro dos limites publicados. O sinal do ajuste acompanha a produção ou a absorção que saiu do sistema. Quando B239 sai, a referência passa para a unidade elegível com maior margem bidirecional após o ajuste. A referência fecha o resíduo de balanço e é também verificada contra os seus limites P/Q.</p>
+<p>O registo apresenta a potência por atribuir após o ajuste programado. Por exemplo, às 00:00, a 0 MW, a abertura #282 retira 333,92 MW e o ajuste programado distribui 206,00 MW. O resíduo antes da correção das perdas é de 127,92 MW. O fluxo diagnóstico converge com uma sobrecarga e P acima do limite da nova referência, pelo que a topologia é classificada com violações. A análise avalia este reequilíbrio estático sob as hipóteses de despacho descritas.</p>
+<h2>3. Resultados reproduzidos</h2>
+<h3>Recorte interativo de 15 barramentos</h3>
+<ul>
+<li>Com 0 MW solares e 663,077 MW de carga, a rede intacta tem 1,710 MW de perdas ativas nos ramos e zero violações de tensão ou carregamento. Das 28 saídas individuais, 26 convergem dentro dos limites e duas deixam barramentos sem referência no recorte.</li>
+<li>Na abertura do #538, com 600 MW solares e carga de base, os transformadores #539 e #540 atingem 106,14% e 105,42%. Na rede intacta a 60% da carga, os mesmos 600 MW fazem a linha #282 chegar a 108,75%.</li>
+<li>A varredura de demonstração usa amostras de 50 MW e termina no primeiro ponto crítico. Os valores entre amostras ficam por verificar.</li>
+</ul>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Carga do recorte</th>
+<th>Topologia</th>
+<th align="right">Última amostra dentro dos limites</th>
+<th align="right">Primeira amostra crítica</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>397,8 MW</td>
+<td>Intacta</td>
+<td align="right">550 MW</td>
+<td align="right">600 MW</td>
+</tr>
+<tr>
+<td>397,8 MW</td>
+<td>#538 aberto</td>
+<td align="right">450 MW</td>
+<td align="right">500 MW</td>
+</tr>
+<tr>
+<td>663,1 MW</td>
+<td>Intacta</td>
+<td align="right">750 MW</td>
+<td align="right">800 MW</td>
+</tr>
+<tr>
+<td>663,1 MW</td>
+<td>#538 aberto</td>
+<td align="right">550 MW</td>
+<td align="right">600 MW</td>
+</tr>
+</tbody></table></div>
+<h3>Rede completa no caso publicado</h3>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Injeção em B122</th>
+<th>Despacho preventivo</th>
+<th align="right">Topologias dentro dos limites</th>
+<th align="right">Topologias com violações</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>0 MW</td>
+<td>Fixo</td>
+<td align="right">6 de 6</td>
+<td align="right">0</td>
+</tr>
+<tr>
+<td>600 MW</td>
+<td>Fixo</td>
+<td align="right">1 de 6</td>
+<td align="right">5</td>
+</tr>
+<tr>
+<td>600 MW</td>
+<td>Com redespacho</td>
+<td align="right">3 de 6</td>
+<td align="right">3</td>
+</tr>
+<tr>
+<td>475 MW</td>
+<td>Com redespacho</td>
+<td align="right">6 de 6</td>
+<td align="right">0</td>
+</tr>
+</tbody></table></div>
+<p>Com 8 482,001 MW de carga e a rede intacta, a injeção de 600 MW com despacho fixo faz B239 absorver 352,69 MW, face a um mínimo publicado de geração de 235,20 MW. Com redespacho, B239 gera 236,89 MW. Entre as saídas testadas nesse cenário, o pior carregamento é de 106,14% no transformador #539, com o #538 aberto. A 475 MW, as duas saídas que desligam geração também ficam dentro dos limites sob o modelo de reequilíbrio adotado.</p>
+<h3>Série de 24 horas</h3>
+<p>Cada estação compreende 432 cálculos, com 24 horas, três injeções e seis topologias. Todas as topologias convergiram para inverno e verão. A coluna de novas violações conta horas em que aparece pelo menos um equipamento a violar um limite que respeitava a 0 MW, na mesma hora, topologia e estação.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Solar</th>
+<th align="right">Inverno, horas com violações</th>
+<th align="right">Verão, horas com violações</th>
+<th align="right">Horas com novas violações em ambas as estações</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>0 MW</td>
+<td align="right">7 de 24</td>
+<td align="right">14 de 24</td>
+<td align="right">0 de 24</td>
+</tr>
+<tr>
+<td>475 MW, com redespacho</td>
+<td align="right">7 de 24</td>
+<td align="right">13 de 24</td>
+<td align="right">7 de 24</td>
+</tr>
+<tr>
+<td>600 MW, com redespacho</td>
+<td align="right">24 de 24</td>
+<td align="right">24 de 24</td>
+<td align="right">24 de 24</td>
+</tr>
+</tbody></table></div>
+<ul>
+<li><strong>Caso de 0 MW.</strong> As sete horas com violações no inverno estão associadas à saída #282 e ao reequilíbrio da geração. Às 08:00, em rede intacta, a linha #42 carrega a 136,66% no verão e a 92,81% no inverno. A diferença resulta dos limites de 91 e 134 MVA usados para derivar as correntes nominais.</li>
+<li><strong>Caso de 475 MW.</strong> No inverno, 123 das 144 topologias horárias passam e 21 têm violações. Com o #538 aberto, o #539 chega a 103,08% às 00:00 e a 108,75% às 03:00. Os transformadores de B122 têm a mesma classificação nas três estações.</li>
+<li><strong>Caso de 600 MW.</strong> No inverno, 72 das 144 topologias horárias passam e 72 têm violações. O pior carregamento é de 144,92% no #539 às 03:00, com o #540 aberto.</li>
+</ul>
+<p>As injeções são constantes nas 24 horas para testar a rede em condições de carga e despacho diferentes. A avaliação de produção fotovoltaica real requer um perfil de disponibilidade compatível com a data e a localização do projeto.</p>
+<h2>4. Roteiro para apresentar o demo</h2>
+<ol>
+<li><strong>Abrir o painel.</strong> A aplicação inicia em Modelação, com 600 MW em B122, carga de base e #538 aberto. Selecionar o #539 no unifilar ou no painel de equipamento. Em <strong>Análise → Cálculos</strong>, ler o carregamento dos dois enrolamentos e a corrente calculada.</li>
+<li><strong>Mostrar o efeito da topologia.</strong> Selecionar <strong>Rede intacta</strong>. A sobrecarga em B122 desaparece com a carga de base. Baixar a carga para 397,8 MW para ver o limite passar para a linha #282. Abrir a #233 para mostrar a redistribuição do fluxo. Abrir a #283 para mostrar o estado sem referência no recorte.</li>
+<li><strong>Correr as contingências no recorte.</strong> Repor a carga, selecionar 0 MW ou desativar a injeção e clicar <strong>Avaliar N‑1</strong>. A tabela classifica as 28 saídas. Selecionar uma linha da tabela para levar essa topologia ao unifilar. Com a injeção solar ativa, a análise disponibiliza o registo CSV.</li>
+<li><strong>Correr a varredura.</strong> Reativar o solar, abrir <strong>Varredura solar</strong> e clicar <strong>Comparar 4 cenários</strong>. O painel <strong>Solar</strong> resume a combinação de duas cargas e duas topologias. Usar a linha temporal para ver um ponto dentro dos limites e o primeiro crítico sem mudar manualmente os parâmetros.</li>
+<li><strong>Avaliar a ligação na rede completa.</strong> Clicar <strong>Estudo de ligação</strong>, escolher <strong>Caso publicado</strong> e <strong>Inverno</strong>, depois <strong>Avaliar ligação</strong>. Comparar B239 com e sem redespacho a 600 MW. Selecionar 475 MW e depois a abertura #282. O unifilar assinala B239 desligado, e o painel indica a referência que fecha o balanço e a potência reatribuída.</li>
+<li><strong>Mostrar a sensibilidade horária.</strong> Selecionar <strong>24 horas ATTEST</strong>, clicar <strong>Avaliar 24 horas</strong> e escolher 00:00, 475 MW e #538 aberto. Mostrar a sobrecarga que se mantém nessa hora. Selecionar a estação de verão e repetir a avaliação para ver a diferença entre as violações preexistentes e as novas. Expandir <strong>Resultados por contingência</strong> e usar os botões do painel para descarregar o resumo e o registo.</li>
+</ol>
+<h2>5. Execução, arquitetura e verificação</h2>
+<p>Executar na raiz do repositório com Python 3.11 ou superior. No Windows, usar <code>.venv\Scripts\python.exe</code> no lugar de <code>.venv/bin/python</code>. O Streamlit abre localmente em <code>http://127.0.0.1:8501</code>.</p>
+<pre><code class="language-bash">python3 -m venv .venv
+.venv/bin/python -m pip install -e &#39;.[ui,test]&#39;
+.venv/bin/python -m streamlit run app.py
+</code></pre>
+<pre><code class="language-bash">.venv/bin/python -m gridscope --n-1
+.venv/bin/python -m gridscope --solar-bus 122 --solar-outage trafo 538 --solar-demand-scales 0.6 1.0
+.venv/bin/python -m gridscope --connection-study snapshot --details --csv caso-publicado.csv
+.venv/bin/python -m gridscope --connection-study snapshot --load-scale 0.90 --thermal-season spring --details --csv caso-90-primavera.csv
+.venv/bin/python -m gridscope --connection-study hourly --details --csv horario-inverno.csv
+.venv/bin/python -m gridscope --connection-study hourly --thermal-season summer --details --csv horario-verao.csv
+.venv/bin/python -m pytest -q
+</code></pre>
+<p>O exemplo de 90% resulta em <strong>7 633,8009 MW</strong> de carga programada. Sem <code>--details</code>, o CSV da ligação agrupa os resultados por hora, estação, fator de carga, injeção e redespacho. Com <code>--details</code>, cada linha identifica uma topologia e inclui estado do fluxo, estação, margem, ramo mais carregado, referência, unidade desligada, ajustes de despacho e violações novas ou preexistentes. A margem térmica é <code>100 − carregamento máximo</code>, em pontos percentuais. A margem de tensão e as margens P/Q de geração reportam a menor distância aos limites verificados. Margens negativas identificam excesso face ao respetivo limite, sujeito às tolerâncias de cada verificação.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Componente</th>
+<th>Função</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><a href="https://github.com/userDGgit/PANDA_GRID/blob/main/src/gridscope/network.py"><code>network.py</code></a></td>
+<td>Importa ATTEST e IEEE, converte os parâmetros e verifica a topologia.</td>
+</tr>
+<tr>
+<td><a href="https://github.com/userDGgit/PANDA_GRID/blob/main/src/gridscope/power_flow.py"><code>power_flow.py</code></a> e <a href="https://github.com/userDGgit/PANDA_GRID/blob/main/src/gridscope/constraints.py"><code>constraints.py</code></a></td>
+<td>Resolvem o fluxo numa cópia da rede, verificam o balanço e avaliam os limites.</td>
+</tr>
+<tr>
+<td><a href="https://github.com/userDGgit/PANDA_GRID/blob/main/src/gridscope/studies.py"><code>studies.py</code></a> e <a href="https://github.com/userDGgit/PANDA_GRID/blob/main/src/gridscope/connection.py"><code>connection.py</code></a></td>
+<td>Constroem os cenários, executam a varredura e contingências, tratam o despacho e produzem os registos.</td>
+</tr>
+<tr>
+<td><a href="https://github.com/userDGgit/PANDA_GRID/blob/main/app.py"><code>app.py</code></a>, <a href="https://github.com/userDGgit/PANDA_GRID/blob/main/src/gridscope/diagram.py"><code>diagram.py</code></a> e <a href="https://github.com/userDGgit/PANDA_GRID/blob/main/src/gridscope/calculations.py"><code>calculations.py</code></a></td>
+<td>Apresentam os controlos, o unifilar interativo, os valores do cenário e a origem dos cálculos.</td>
+</tr>
+<tr>
+<td><a href="https://github.com/userDGgit/PANDA_GRID/blob/main/src/gridscope/__main__.py"><code>__main__.py</code></a> e <a href="https://github.com/userDGgit/PANDA_GRID/blob/main/tests"><code>tests/</code></a></td>
+<td>Executam os estudos no terminal e cobrem a validação numérica e funcional.</td>
+</tr>
+</tbody></table></div>
+<p>Os <strong>45 testes</strong> passaram. Incluem o benchmark IEEE publicado, um circuito analítico de dois barramentos, comparação com admitâncias do MATPOWER, fluxos em redes portuguesas, perda de referência, limites de despacho, contingências e interações no Streamlit. A revisão conferiu os dados do transporte com o MATPOWER e o Excel originais, verificou os dois estudos horários completos e reproduziu a exportação com fator de carga de 0,90. Em três casos da rede completa, incluindo a abertura #282, o recálculo independente de potências pelos fasores e admitâncias obteve diferenças máximas abaixo de <code>1e-7</code> MVA.</p>
+<h2>6. Alcance da demonstração</h2>
+<p>A demonstração cobre fluxo AC em regime permanente, os limites publicados e um conjunto selecionado de contingências locais na rede de transporte anonimizada. Uma decisão de ligação requer dados atuais da rede, um conjunto de pontos representativos de carga, geração e intercâmbio, a lista de contingências aplicável, a capacidade reativa do parque e a disponibilidade e os tempos das ações de redespacho. A estabilidade, as proteções e o curto-circuito requerem estudos próprios. <a href="https://eur-lex.europa.eu/eli/reg/2017/1485/2021-03-15/eng">Regulamento (UE) 2017/1485, artigos 33.º a 35.º</a> · <a href="https://github.com/userDGgit/PANDA_GRID/blob/main/docs/ENGINEERING_METHODOLOGY.md">Metodologia completa</a></p>
+</main>
+</body>
+</html>
