@@ -8,22 +8,15 @@ try {
   const { mount } = await import(runtime);
   const { _kernel } = mount({
     entrypoint: "app.py",
-    archives: [{
-      url: "./gridscope.zip",
+    // Mount accepts archives and requirements in Stlite 1.12.3.
+    // Bundle the application packages because mount drops the installs option.
+    archives: ["./gridscope-v2.zip", "./python-deps-v1.zip"].map(url => ({
+      url,
       format: "zip",
       options: { extractDir: "/home/pyodide" },
-    }],
+    })),
     prebuiltPackageNames: ["numpy", "pandas", "scipy", "pydantic", "pyarrow", "requests", "setuptools"],
-    installs: [{
-      // Pyodide supplies the numerical stack. DeepDiff 8 supplies the pure-Python API pandapower uses.
-      requirements: [
-        "pandapower==3.5.6", "plotly==6.8.0", "deepdiff==8.6.1", "pandera==0.36.0",
-        "orderly-set==5.5.0", "colorama==0.4.6", "geojson==3.3.0", "typeguard==4.5.2",
-        "typing-inspect==0.9.0", "mypy-extensions==1.1.0", "typing-extensions>=4.15,<5",
-        "toml==0.10.2", "packaging>=26,<27", "narwhals>=1.15.1,<3", "networkx==3.6.1", "tqdm==4.70.1",
-      ],
-      options: { deps: false },
-    }],
+    requirements: ["toml==0.10.2"],
     streamlitConfig: {
       "theme.base": "dark",
       "theme.primaryColor": "#63DEC5",
